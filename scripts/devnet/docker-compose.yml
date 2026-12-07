@@ -1,0 +1,88 @@
+# STC local 5-validator devnet. Use the PowerShell wrappers (init.ps1, start.ps1,
+# stop.ps1, status.ps1) rather than calling compose directly; they set the
+# variables below.
+#   STC_IMAGE             node image (build.ps1 builds stc-geth-devnet:<tag>)
+#   STC_HTTP_APIS         HTTP RPC namespaces (add "compliance" once the node has it)
+#   STC_NODE_MEM          memory limit per node container
+#   STC_GOMEMLIMIT        Go soft memory limit inside each container
+#   STC_CACHE             geth --cache (MB)
+#   STC_BREATHE_INTERVAL  node-side breathe block interval in seconds (dev contracts use 10 minutes)
+#   STC_VERBOSITY         geth log verbosity
+#   STC_EXTRA_ARGS        extra geth flags, space separated
+#   STC_ORACLE_NODE       node that runs the compliance price oracle (e.g. node1), or empty
+#   STC_CMC_API_KEY       CoinMarketCap API key, used by the oracle node only
+name: stc-devnet
+
+x-node: &node
+  image: ${STC_IMAGE:-stc-geth-devnet:local}
+  entrypoint: ["/bin/bash", "/devnet/node.sh"]
+  restart: "no"
+  mem_limit: ${STC_NODE_MEM:-320m}
+  stop_grace_period: 30s
+  environment:
+    STC_HTTP_APIS: ${STC_HTTP_APIS:-eth,net,web3,txpool,debug}
+    STC_CACHE: ${STC_CACHE:-64}
+    STC_BREATHE_INTERVAL: ${STC_BREATHE_INTERVAL:-600}
+    STC_VERBOSITY: ${STC_VERBOSITY:-3}
+    STC_EXTRA_ARGS: ${STC_EXTRA_ARGS:-}
+    STC_ORACLE_NODE: ${STC_ORACLE_NODE:-}
+    STC_CMC_API_KEY: ${STC_CMC_API_KEY:-}
+    GOMEMLIMIT: ${STC_GOMEMLIMIT:-240MiB}
+
+services:
+  node1:
+    <<: *node
+    container_name: stc-devnet-node1
+    hostname: node1
+    command: ["node1"]
+    volumes: ["./node.sh:/devnet/node.sh:ro", "./logs:/logs", "./keys/oracle:/oracle:ro", "stc-devnet-node1:/data"]
+    ports: ["127.0.0.1:8545:8545"]
+    networks: { stcnet: { ipv4_address: 172.30.99.11 } }
+  node2:
+    <<: *node
+    container_name: stc-devnet-node2
+    hostname: node2
+    command: ["node2"]
+    volumes: ["./node.sh:/devnet/node.sh:ro", "./logs:/logs", "./keys/oracle:/oracle:ro", "stc-devnet-node2:/data"]
+    ports: ["127.0.0.1:8546:8545"]
+    networks: { stcnet: { ipv4_address: 172.30.99.12 } }
+  node3:
+    <<: *node
+    container_name: stc-devnet-node3
+    hostname: node3
+    command: ["node3"]
+    volumes: ["./node.sh:/devnet/node.sh:ro", "./logs:/logs", "./keys/oracle:/oracle:ro", "stc-devnet-node3:/data"]
+    ports: ["127.0.0.1:8547:8545"]
+    networks: { stcnet: { ipv4_address: 172.30.99.13 } }
+  node4:
+    <<: *node
+    container_name: stc-devnet-node4
+    hostname: node4
+    command: ["node4"]
+    volumes: ["./node.sh:/devnet/node.sh:ro", "./logs:/logs", "./keys/oracle:/oracle:ro", "stc-devnet-node4:/data"]
+    ports: ["127.0.0.1:8548:8545"]
+    networks: { stcnet: { ipv4_address: 172.30.99.14 } }
+  node5:
+    <<: *node
+    container_name: stc-devnet-node5
+    hostname: node5
+    command: ["node5"]
+    volumes: ["./node.sh:/devnet/node.sh:ro", "./logs:/logs", "./keys/oracle:/oracle:ro", "stc-devnet-node5:/data"]
+    ports: ["127.0.0.1:8549:8545"]
+    networks: { stcnet: { ipv4_address: 172.30.99.15 } }
+
+# Chain data lives in named volumes (Linux filesystem): Windows bind mounts show
+# every file as 0777 and the BLS wallet (prysm) refuses that. init.ps1 recreates them.
+volumes:
+  stc-devnet-node1: { external: true }
+  stc-devnet-node2: { external: true }
+  stc-devnet-node3: { external: true }
+  stc-devnet-node4: { external: true }
+  stc-devnet-node5: { external: true }
+
+networks:
+  stcnet:
+    name: stc-devnet
+    ipam:
+      config:
+        - subnet: 172.30.99.0/24
