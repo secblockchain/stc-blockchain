@@ -286,6 +286,10 @@ func makeFullNode(ctx *cli.Context) (*node.Node, ethapi.Backend) {
 		v := ctx.Uint64(utils.OverridePasteur.Name)
 		cfg.Eth.OverridePasteur = &v
 	}
+	if ctx.IsSet(utils.OverrideCompliance.Name) {
+		v := ctx.Uint64(utils.OverrideCompliance.Name)
+		cfg.Eth.OverrideCompliance = &v
+	}
 	if ctx.IsSet(utils.OverrideBPO1.Name) {
 		v := ctx.Uint64(utils.OverrideBPO1.Name)
 		cfg.Eth.OverrideBPO1 = &v
@@ -348,6 +352,10 @@ func makeFullNode(ctx *cli.Context) (*node.Node, ethapi.Backend) {
 	// Add the Ethereum Stats daemon if requested.
 	if cfg.Ethstats.URL != "" {
 		utils.RegisterEthStatsService(stack, backend, cfg.Ethstats.URL)
+	}
+	// Push the SEP price to the ComplianceHold contract if this node is the oracle.
+	if ctx.Bool(utils.OracleEnabledFlag.Name) {
+		utils.RegisterOracleService(ctx, stack)
 	}
 
 	if ctx.Bool(utils.DeveloperFlag.Name) {

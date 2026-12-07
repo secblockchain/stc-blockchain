@@ -266,6 +266,9 @@ type Config struct {
 	// OverridePasteur (TODO: remove after the fork)
 	OverridePasteur *uint64 `toml:",omitempty"`
 
+	// OverrideCompliance overrides the compliance hold fork timestamp (testing only)
+	OverrideCompliance *uint64 `toml:",omitempty"`
+
 	// OverrideBPO1 (TODO: remove after the fork)
 	OverrideBPO1 *uint64 `toml:",omitempty"`
 

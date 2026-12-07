@@ -159,6 +159,11 @@ func (s *hookedStateDB) TxIndex() int {
 	return s.inner.TxIndex()
 }
 
+// TxHash returns the hash of the transaction currently being executed.
+func (s *hookedStateDB) TxHash() common.Hash {
+	return s.inner.TxHash()
+}
+
 func (s *hookedStateDB) RevertToSnapshot(i int) {
 	s.inner.RevertToSnapshot(i)
 }

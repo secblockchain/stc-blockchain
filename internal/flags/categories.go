@@ -41,6 +41,7 @@ const (
 	FastNodeCategory     = "FAST NODE"
 	FastFinalityCategory = "FAST FINALITY"
 	BlockHistoryCategory = "BLOCK HISTORY MANAGEMENT"
+	OracleCategory       = "COMPLIANCE PRICE ORACLE"
 )
 
 func init() {

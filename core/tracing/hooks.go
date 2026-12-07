@@ -384,6 +384,15 @@ const (
 	// BalanceIncreaseSTCDistributeReward is a balance change that increases the block validator's balance and
 	// happens when STC is distributing rewards to validator.
 	BalanceIncreaseSTCDistributeReward BalanceChangeReason = 211
+	// BalanceDecreaseComplianceHold is taken from a sender whose native transfer is held by
+	// the compliance hold. The receiver is not credited until the hold is settled.
+	BalanceDecreaseComplianceHold BalanceChangeReason = 212
+	// BalanceIncreaseComplianceRelease credits the receiver of a held transfer that compliance
+	// officers released.
+	BalanceIncreaseComplianceRelease BalanceChangeReason = 213
+	// BalanceIncreaseComplianceRefund credits the sender of a held transfer that compliance
+	// officers rejected or that expired without a decision.
+	BalanceIncreaseComplianceRefund BalanceChangeReason = 214
 )
 
 // GasChangeReason is used to indicate the reason for a gas change, useful

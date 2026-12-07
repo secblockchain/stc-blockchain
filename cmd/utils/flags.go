@@ -65,6 +65,7 @@ import (
 	"github.com/ethereum/go-ethereum/metrics/influxdb"
 	"github.com/ethereum/go-ethereum/miner/minerconfig"
 	"github.com/ethereum/go-ethereum/node"
+	"github.com/ethereum/go-ethereum/oracle"
 	"github.com/ethereum/go-ethereum/p2p"
 	"github.com/ethereum/go-ethereum/p2p/enode"
 	"github.com/ethereum/go-ethereum/p2p/nat"
@@ -312,6 +313,11 @@ var (
 	OverridePasteur = &cli.Uint64Flag{
 		Name:     "override.pasteur",
 		Usage:    "Manually specify the Pasteur fork timestamp, overriding the bundled setting",
+		Category: flags.EthCategory,
+	}
+	OverrideCompliance = &cli.Uint64Flag{
+		Name:     "override.compliance",
+		Usage:    "Manually specify the compliance hold fork timestamp, overriding the bundled setting",
 		Category: flags.EthCategory,
 	}
 	OverrideBPO1 = &cli.Uint64Flag{
@@ -825,6 +831,47 @@ var (
 		Usage:    "Reporting URL of a ethstats service (nodename:secret@host:port)",
 		Category: flags.MetricsCategory,
 	}
+
+	// Compliance price oracle settings
+	OracleEnabledFlag = &cli.BoolFlag{
+		Name:     "oracle",
+		Usage:    "Push the SEP/USD price from CoinMarketCap to the ComplianceHold contract (this node holds the oracle key)",
+		Category: flags.OracleCategory,
+	}
+	OracleKeyFileFlag = &cli.StringFlag{
+		Name:     "oracle.keyfile",
+		Usage:    "Keystore file of the oracle key",
+		Category: flags.OracleCategory,
+	}
+	OraclePasswordFileFlag = &cli.StringFlag{
+		Name:     "oracle.password",
+		Usage:    "File holding the password of the oracle keystore file",
+		Category: flags.OracleCategory,
+	}
+	OracleCMCAPIKeyFlag = &cli.StringFlag{
+		Name:     "oracle.cmc.apikey",
+		Usage:    "CoinMarketCap API key (prefer the GETH_ORACLE_CMC_APIKEY environment variable)",
+		Category: flags.OracleCategory,
+	}
+	OracleCMCIDFlag = &cli.Uint64Flag{
+		Name:     "oracle.cmc.id",
+		Usage:    "CoinMarketCap id of SEP",
+		Value:    oracle.DefaultCoinID,
+		Category: flags.OracleCategory,
+	}
+	OracleCMCURLFlag = &cli.StringFlag{
+		Name:     "oracle.cmc.url",
+		Usage:    "CoinMarketCap API base URL",
+		Value:    oracle.DefaultURL,
+		Category: flags.OracleCategory,
+	}
+	OracleIntervalFlag = &cli.DurationFlag{
+		Name:     "oracle.interval",
+		Usage:    "Time between two price updates (at least 1h, the contract's minimum)",
+		Value:    oracle.DefaultInterval,
+		Category: flags.OracleCategory,
+	}
+
 	NoCompactionFlag = &cli.BoolFlag{
 		Name:     "nocompaction",
 		Usage:    "Disables db compaction after import",
@@ -2546,6 +2593,39 @@ func RegisterEthService(stack *node.Node, cfg *ethconfig.Config) (*eth.EthAPIBac
 func RegisterEthStatsService(stack *node.Node, backend *eth.EthAPIBackend, url string) {
 	if err := ethstats.New(stack, backend, backend.Engine(), url); err != nil {
 		Fatalf("Failed to register the Ethereum Stats service: %v", err)
+	}
+}
+
+// RegisterOracleService configures the compliance price oracle and adds it to
+// the node.
+func RegisterOracleService(ctx *cli.Context, stack *node.Node) {
+	keyfile := ctx.String(OracleKeyFileFlag.Name)
+	if keyfile == "" {
+		Fatalf("--%s needs --%s", OracleEnabledFlag.Name, OracleKeyFileFlag.Name)
+	}
+	keyjson, err := os.ReadFile(keyfile)
+	if err != nil {
+		Fatalf("Failed to read the oracle keystore file: %v", err)
+	}
+	var password string
+	if path := ctx.String(OraclePasswordFileFlag.Name); path != "" {
+		if lines := MakePasswordListFromPath(path); len(lines) > 0 {
+			password = lines[0]
+		}
+	}
+	key, err := keystore.DecryptKey(keyjson, password)
+	if err != nil {
+		Fatalf("Failed to decrypt the oracle key: %v", err)
+	}
+	cfg := oracle.Config{
+		Key:      key.PrivateKey,
+		APIKey:   ctx.String(OracleCMCAPIKeyFlag.Name),
+		CoinID:   ctx.Uint64(OracleCMCIDFlag.Name),
+		URL:      ctx.String(OracleCMCURLFlag.Name),
+		Interval: ctx.Duration(OracleIntervalFlag.Name),
+	}
+	if err := oracle.New(stack, cfg); err != nil {
+		Fatalf("Failed to register the compliance price oracle: %v", err)
 	}
 }
 

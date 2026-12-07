@@ -893,13 +893,17 @@ func opSelfdestruct(pc *uint64, evm *EVM, scope *ScopeContext) ([]byte, error) {
 		top         = scope.Stack.pop()
 		beneficiary = common.Address(top.Bytes20())
 	)
-	// The funds are burned immediately if the beneficiary is the caller itself,
-	// in this case, the beneficiary's balance is not increased.
-	if this != beneficiary {
-		evm.StateDB.AddBalance(beneficiary, balance, tracing.BalanceIncreaseSelfdestruct)
+	// A payout to a plain account may be held by the compliance hold, which
+	// moves the balance into a pending hold instead.
+	if !evm.selfdestructHeld(this, beneficiary, balance) {
+		// The funds are burned immediately if the beneficiary is the caller itself,
+		// in this case, the beneficiary's balance is not increased.
+		if this != beneficiary {
+			evm.StateDB.AddBalance(beneficiary, balance, tracing.BalanceIncreaseSelfdestruct)
+		}
+		// Clear any leftover funds for the account being destructed.
+		evm.StateDB.SubBalance(this, balance, tracing.BalanceDecreaseSelfdestruct)
 	}
-	// Clear any leftover funds for the account being destructed.
-	evm.StateDB.SubBalance(this, balance, tracing.BalanceDecreaseSelfdestruct)
 	evm.StateDB.SelfDestruct(this)
 
 	if tracer := evm.Config.Tracer; tracer != nil {
@@ -923,22 +927,27 @@ func opSelfdestruct6780(pc *uint64, evm *EVM, scope *ScopeContext) ([]byte, erro
 		top         = scope.Stack.pop()
 		beneficiary = common.Address(top.Bytes20())
 		newContract = evm.StateDB.IsNewContract(this)
+		// A payout to a plain account may be held by the compliance hold, which
+		// moves the balance into a pending hold instead.
+		held = evm.selfdestructHeld(this, beneficiary, balance)
 	)
 	// Contract is new and will actually be deleted.
 	if newContract {
-		if this != beneficiary { // Skip no-op transfer when self-destructing to self.
-			evm.StateDB.AddBalance(beneficiary, balance, tracing.BalanceIncreaseSelfdestruct)
+		if !held {
+			if this != beneficiary { // Skip no-op transfer when self-destructing to self.
+				evm.StateDB.AddBalance(beneficiary, balance, tracing.BalanceIncreaseSelfdestruct)
+			}
+			evm.StateDB.SubBalance(this, balance, tracing.BalanceDecreaseSelfdestruct)
 		}
-		evm.StateDB.SubBalance(this, balance, tracing.BalanceDecreaseSelfdestruct)
 		evm.StateDB.SelfDestruct(this)
 	}
 
 	// Contract already exists, only do transfer if beneficiary is not self.
-	if !newContract && this != beneficiary {
+	if !newContract && this != beneficiary && !held {
 		evm.StateDB.SubBalance(this, balance, tracing.BalanceDecreaseSelfdestruct)
 		evm.StateDB.AddBalance(beneficiary, balance, tracing.BalanceIncreaseSelfdestruct)
 	}
-	if evm.chainRules.IsAmsterdam && !balance.IsZero() {
+	if evm.chainRules.IsAmsterdam && !balance.IsZero() && !held {
 		if this != beneficiary {
 			evm.StateDB.AddLog(types.EthTransferLog(this, beneficiary, balance))
 		} else if newContract {

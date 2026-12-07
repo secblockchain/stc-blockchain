@@ -681,6 +681,9 @@ type ChainConfig struct {
 	AmsterdamTime  *uint64 `json:"amsterdamTime,omitempty"`  // Amsterdam switch time (nil = no fork, 0 = already on amsterdam)
 	UBTTime        *uint64 `json:"ubtTime,omitempty"`        // UBT switch time (nil = no fork, 0 = already on UBT)
 
+	// ComplianceTime activates the STC AML compliance hold (nil = no fork).
+	ComplianceTime *uint64 `json:"complianceTime,omitempty"`
+
 	// TerminalTotalDifficulty is the amount of total difficulty reached by
 	// the network that triggers the consensus upgrade.
 	TerminalTotalDifficulty *big.Int `json:"terminalTotalDifficulty,omitempty"`
@@ -722,6 +725,10 @@ type ChainConfig struct {
 	Clique             *CliqueConfig       `json:"clique,omitempty"`
 	Stcons             *StconsConfig       `json:"stcons,omitempty"`
 	BlobScheduleConfig *BlobScheduleConfig `json:"blobSchedule,omitempty"`
+
+	// Compliance holds the initial ComplianceHold parameters that the node
+	// writes when the compliance fork installs the system contract.
+	Compliance *ComplianceConfig `json:"compliance,omitempty"`
 }
 
 // EthashConfig is the consensus engine configs for proof-of-work based sealing.
@@ -774,6 +781,9 @@ func (c *ChainConfig) Description() string {
 		banner += "Consensus: Beacon (proof-of-stake), merged from Clique (proof-of-authority)\n"
 	default:
 		banner += "Consensus: unknown\n"
+	}
+	if c.ComplianceTime != nil {
+		banner += fmt.Sprintf("Compliance hold: @%d\n", *c.ComplianceTime)
 	}
 
 	return banner
@@ -1396,6 +1406,20 @@ func (c *ChainConfig) IsOnPasteur(currentBlockNumber *big.Int, lastBlockTime uin
 	return !c.IsPasteur(lastBlockNumber, lastBlockTime) && c.IsPasteur(currentBlockNumber, currentBlockTime)
 }
 
+// IsCompliance returns whether time is either equal to the compliance fork time or greater.
+func (c *ChainConfig) IsCompliance(num *big.Int, time uint64) bool {
+	return c.IsLondon(num) && isTimestampForked(c.ComplianceTime, time)
+}
+
+// IsOnCompliance returns whether currentBlockTime is the first block time at or after the compliance fork time.
+func (c *ChainConfig) IsOnCompliance(currentBlockNumber *big.Int, lastBlockTime uint64, currentBlockTime uint64) bool {
+	lastBlockNumber := new(big.Int)
+	if currentBlockNumber.Cmp(big.NewInt(1)) >= 0 {
+		lastBlockNumber.Sub(currentBlockNumber, big.NewInt(1))
+	}
+	return !c.IsCompliance(lastBlockNumber, lastBlockTime) && c.IsCompliance(currentBlockNumber, currentBlockTime)
+}
+
 // IsBPO1 returns whether time is either equal to the BPO1 fork time or greater.
 func (c *ChainConfig) IsBPO1(num *big.Int, time uint64) bool {
 	return c.IsLondon(num) && isTimestampForked(c.BPO1Time, time)
@@ -1745,6 +1769,9 @@ func (c *ChainConfig) checkCompatible(newcfg *ChainConfig, headNumber *big.Int, 
 	if isForkTimestampIncompatible(c.PasteurTime, newcfg.PasteurTime, headTimestamp) {
 		return newTimestampCompatError("Pasteur fork timestamp", c.PasteurTime, newcfg.PasteurTime)
 	}
+	if isForkTimestampIncompatible(c.ComplianceTime, newcfg.ComplianceTime, headTimestamp) {
+		return newTimestampCompatError("Compliance fork timestamp", c.ComplianceTime, newcfg.ComplianceTime)
+	}
 	if isForkTimestampIncompatible(c.UBTTime, newcfg.UBTTime, headTimestamp) {
 		return newTimestampCompatError("UBT fork timestamp", c.UBTTime, newcfg.UBTTime)
 	}
@@ -2061,6 +2088,7 @@ type Rules struct {
 	IsBohr, IsPascal, IsPrague, IsLorentz, IsMaxwell        bool
 	IsFermi, IsOsaka, IsMendel                              bool
 	IsPasteur, IsAmsterdam, IsUBT                           bool
+	IsCompliance                                            bool
 	// IsInSTC is true when Stcons is configured (STC chains). core/vm uses it to
 	// select the STC precompile set (…ForSTC); non-STC chains (e.g. the standard
 	// state / execution-spec tests) get the standard upstream set.
@@ -2106,6 +2134,7 @@ func (c *ChainConfig) Rules(num *big.Int, isMerge bool, timestamp uint64) Rules 
 		IsOsaka:          (isMerge || c.IsInSTC()) && c.IsOsaka(num, timestamp),
 		IsMendel:         c.IsMendel(num, timestamp),
 		IsPasteur:        c.IsPasteur(num, timestamp),
+		IsCompliance:     c.IsCompliance(num, timestamp),
 		IsAmsterdam:      (isMerge || c.IsInSTC()) && c.IsAmsterdam(num, timestamp),
 		IsUBT:            isUBT,
 		IsEIP4762:        isUBT,
