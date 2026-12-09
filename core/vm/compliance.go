@@ -1,0 +1,71 @@
+// Copyright 2026 The go-ethereum Authors
+// This file is part of the go-ethereum library.
+//
+// The go-ethereum library is free software: you can redistribute it and/or modify
+// it under the terms of the GNU Lesser General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// The go-ethereum library is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+// GNU Lesser General Public License for more details.
+//
+// You should have received a copy of the GNU Lesser General Public License
+// along with the go-ethereum library. If not, see <http://www.gnu.org/licenses/>.
+
+package vm
+
+import (
+	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/core/compliance"
+	"github.com/holiman/uint256"
+)
+
+// complianceOn reports whether native value transfers in this EVM go through
+// the compliance hold rules.
+func (evm *EVM) complianceOn() bool {
+	return evm.chainRules.IsCompliance && !evm.Config.NoCompliance && compliance.Active(evm.StateDB)
+}
+
+// isPlainAccount reports whether addr has no code and is not a precompile.
+// An EIP-7702 delegated account has code, so it is not a plain account.
+func (evm *EVM) isPlainAccount(addr common.Address) bool {
+	if _, ok := evm.precompile(addr); ok {
+		return false
+	}
+	return evm.StateDB.GetCodeSize(addr) == 0
+}
+
+// complianceCheck evaluates one native value transfer. It must be called
+// inside the call's state snapshot.
+func (evm *EVM) complianceCheck(from, to common.Address, value *uint256.Int, toIsEOA bool) compliance.Action {
+	return compliance.Evaluate(evm.StateDB, compliance.Transfer{
+		Origin:   evm.TxContext.Origin,
+		From:     from,
+		To:       to,
+		Value:    value,
+		ToIsEOA:  toIsEOA,
+		TopLevel: evm.depth == 0,
+	}, evm.Context.BlockNumber.Uint64(), evm.Context.Time)
+}
+
+// complianceHold debits from and parks value in a pending hold for to.
+func (evm *EVM) complianceHold(from, to common.Address, value *uint256.Int) {
+	compliance.Hold(evm.StateDB, evm.chainConfig.ChainID, from, to, value, evm.Context.BlockNumber.Uint64())
+}
+
+// selfdestructHeld applies the hold rules to a SELFDESTRUCT that pays a
+// contract's balance to beneficiary. When it returns true the balance has been
+// moved into a hold and the caller must neither credit the beneficiary nor
+// debit the contract again.
+func (evm *EVM) selfdestructHeld(this, beneficiary common.Address, balance *uint256.Int) bool {
+	if this == beneficiary || balance.IsZero() || !evm.complianceOn() || !evm.isPlainAccount(beneficiary) {
+		return false
+	}
+	if evm.complianceCheck(this, beneficiary, balance, true) != compliance.HoldTransfer {
+		return false
+	}
+	evm.complianceHold(this, beneficiary, balance)
+	return true
+}

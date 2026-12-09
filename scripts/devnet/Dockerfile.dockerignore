@@ -1,0 +1,16 @@
+# Used by BuildKit instead of the source tree's .dockerignore when building
+# with -f scripts/devnet/Dockerfile.
+.git
+**/node_modules
+build/_workspace
+build/_bin
+build/bin
+tests/testdata
+tests/spec-tests
+tests/evm-benchmarks
+**/*_test.go
+scripts/devnet/keys
+scripts/devnet/data
+scripts/devnet/logs
+scripts/devnet/bin
+node-data

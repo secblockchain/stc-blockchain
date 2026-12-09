@@ -25,6 +25,7 @@ import (
 	"github.com/holiman/uint256"
 
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/core/compliance"
 	"github.com/ethereum/go-ethereum/core/state"
 	"github.com/ethereum/go-ethereum/core/tracing"
 	"github.com/ethereum/go-ethereum/core/types"
@@ -303,11 +304,29 @@ func (evm *EVM) Call(caller common.Address, addr common.Address, input []byte, g
 		}
 		evm.StateDB.CreateAccount(addr)
 	}
+	// Compliance hold: a held transfer debits the sender into a pending hold and
+	// does not credit the receiver; a large top-level payment into a contract
+	// without pre-approval fails.
+	held := false
+	if !syscall && !value.IsZero() && evm.complianceOn() {
+		switch evm.complianceCheck(caller, addr, value, !isPrecompile && evm.StateDB.GetCodeSize(addr) == 0) {
+		case compliance.HoldTransfer:
+			held = true
+		case compliance.NeedApproval:
+			evm.StateDB.RevertToSnapshot(snapshot)
+			return nil, gas, compliance.ErrComplianceApprovalRequired
+		}
+	}
 	// Perform the value transfer only in non-syscall mode.
 	// Calling this is required even for zero-value transfers,
 	// to ensure the state clearing mechanism is applied.
 	if !syscall {
-		evm.Context.Transfer(evm.StateDB, caller, addr, value, &evm.chainRules)
+		if held {
+			evm.Context.Transfer(evm.StateDB, caller, addr, new(uint256.Int), &evm.chainRules)
+			evm.complianceHold(caller, addr, value)
+		} else {
+			evm.Context.Transfer(evm.StateDB, caller, addr, value, &evm.chainRules)
+		}
 	}
 
 	if isPrecompile {
@@ -581,6 +600,13 @@ func (evm *EVM) create(caller common.Address, code []byte, gas GasBudget, value 
 		prior, _ := gas.Charge(GasCosts{RegularGas: consumed})
 		if evm.Config.Tracer != nil && evm.Config.Tracer.OnGasChange != nil {
 			evm.Config.Tracer.OnGasChange(prior, gas.RegularGas, tracing.GasChangeWitnessContractInit)
+		}
+	}
+	// Compliance hold: a large top-level contract creation needs a pre-approval.
+	if !value.IsZero() && evm.complianceOn() {
+		if evm.complianceCheck(caller, common.Address{}, value, false) == compliance.NeedApproval {
+			evm.StateDB.RevertToSnapshot(snapshot)
+			return nil, common.Address{}, gas, compliance.ErrComplianceApprovalRequired
 		}
 	}
 	evm.Context.Transfer(evm.StateDB, caller, address, value, &evm.chainRules)

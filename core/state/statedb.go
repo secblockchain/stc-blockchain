@@ -1119,6 +1119,11 @@ func (s *StateDB) SetTxContext(thash common.Hash, ti int) {
 	s.txIndex = ti
 }
 
+// TxHash returns the hash of the transaction currently being executed.
+func (s *StateDB) TxHash() common.Hash {
+	return s.thash
+}
+
 // StateDB.Prepare is not called before processing a system transaction, call ClearAccessList instead.
 func (s *StateDB) ClearAccessList() {
 	s.accessList = newAccessList()

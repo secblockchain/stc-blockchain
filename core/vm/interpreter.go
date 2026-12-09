@@ -32,6 +32,10 @@ type Config struct {
 	NoBaseFee               bool  // Forces the EIP-1559 baseFee to 0 (needed for 0 price calls)
 	EnablePreimageRecording bool  // Enables recording of SHA3/keccak preimages
 	ExtraEips               []int // Additional EIPS that are to be enabled
+
+	// NoCompliance skips the compliance hold. Only the stcons engine sets it,
+	// for the messages it creates inside Finalize (fee deposit, slashing, rewards).
+	NoCompliance bool
 }
 
 // ScopeContext contains the things that are per-call, such as stack and memory,

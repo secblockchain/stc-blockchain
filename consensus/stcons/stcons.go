@@ -31,6 +31,7 @@ import (
 	"github.com/ethereum/go-ethereum/consensus/misc/eip1559"
 	"github.com/ethereum/go-ethereum/consensus/misc/eip4844"
 	"github.com/ethereum/go-ethereum/core"
+	"github.com/ethereum/go-ethereum/core/compliance"
 	"github.com/ethereum/go-ethereum/core/forkid"
 	"github.com/ethereum/go-ethereum/core/state"
 	"github.com/ethereum/go-ethereum/core/systemcontracts"
@@ -1286,6 +1287,9 @@ func (p *Stcons) Finalize(chain consensus.ChainHeaderReader, header *types.Heade
 	}
 
 	systemcontracts.TryUpdateBuildInSystemContract(p.chainConfig, header.Number, parent.Time, header.Time, state, false)
+	// Compliance hold: install the contract at the fork, then settle decided
+	// and expired holds. Same position on the mining and import paths.
+	compliance.Finalize(p.chainConfig, state, header.Number, header.Time)
 
 	// No block rewards in PoA, so the state remains as is and uncles are dropped
 	if header.Number.Cmp(common.Big1) == 0 {
@@ -1373,6 +1377,9 @@ func (p *Stcons) finalizeAndAssemble(chain consensus.ChainHeaderReader, header *
 	}
 
 	systemcontracts.TryUpdateBuildInSystemContract(p.chainConfig, header.Number, parent.Time, header.Time, state, false)
+	// Compliance hold: install the contract at the fork, then settle decided
+	// and expired holds. Same position on the mining and import paths.
+	compliance.Finalize(p.chainConfig, state, header.Number, header.Time)
 
 	if header.Number.Cmp(common.Big1) == 0 {
 		err := p.initContract(state, header, cx, &body.Transactions, &receipts, nil, &header.GasUsed, mode, tracer)
@@ -1919,7 +1926,7 @@ func (p *Stcons) applySystemCall(
 	state.SetTxContext(common.Hash{}, state.TxIndex())
 
 	context := core.NewEVMBlockContext(header, chainContext, nil)
-	evm := vm.NewEVM(context, state, p.chainConfig, vm.Config{Tracer: tracer})
+	evm := vm.NewEVM(context, state, p.chainConfig, vm.Config{Tracer: tracer, NoCompliance: true})
 	evm.SetTxContext(core.NewEVMTxContext(msg))
 
 	if tracer != nil {
@@ -2007,7 +2014,7 @@ func (p *Stcons) applyTransaction(
 	context := core.NewEVMBlockContext(header, chainContext, nil)
 	// Create a new environment which holds all relevant information
 	// about the transaction and calling mechanisms.
-	evm := vm.NewEVM(context, state, p.chainConfig, vm.Config{Tracer: tracer})
+	evm := vm.NewEVM(context, state, p.chainConfig, vm.Config{Tracer: tracer, NoCompliance: true})
 	evm.SetTxContext(core.NewEVMTxContext(msg))
 
 	// Tracing receipt will be set if there is no error and will be used to trace the transaction

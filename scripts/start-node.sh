@@ -33,12 +33,16 @@ WS_PORT="${STC_WS_PORT:-8546}"
 P2P_PORT="${STC_P2P_PORT:-30303}"
 LOG_MAX_SIZE="${STC_LOG_MAX_SIZE:-100m}"
 LOG_MAX_FILE="${STC_LOG_MAX_FILE:-5}"
-HTTP_API="eth,net,web3,txpool"
-WS_API="eth,net,web3,txpool"
+HTTP_API="eth,net,web3,txpool,compliance"
+WS_API="eth,net,web3,txpool,compliance"
 # Default geth cap (100 SEP) rejects many contract txs on this chain (~2 SEP/21k gas).
 RPC_TX_FEE_CAP="${STC_RPC_TX_FEE_CAP:-0}"
 NODISCOVER=0
 FORCE=0
+ORACLE=0
+ORACLE_KEY=""
+ORACLE_PASSWORD=""
+ORACLE_ENV_FILE=""
 EXTRA_ARGS=()
 
 info()  { printf "${GREEN}[INFO]${NC} %s\n" "$*"; }
@@ -78,6 +82,12 @@ Options:
   --http.api APIS           HTTP RPC APIs
   --ws.api APIS             WS RPC APIs
   --force                   Replace a running container with the same name
+  --oracle                  Run the compliance price oracle on this node: about once an hour it
+                            reads the SEP/USD price from CoinMarketCap, signs it with the oracle
+                            key and sends it to the ComplianceHold contract. Run it on one node only.
+                            CoinMarketCap API key: STC_CMC_API_KEY, or <node-data>/oracle/cmc.key
+  --oracle-key FILE         Oracle keystore file (default: <node-data>/oracle/keystore.json)
+  --oracle-password FILE    Its password file (default: <node-data>/oracle/password.txt)
   --genesis                 Genesis file to use (default: ${GENESIS_FILE})
   --datadir                 Datadir to use (default: ${DATADIR})
 
@@ -87,6 +97,7 @@ Examples:
   sh start-node.sh --genesis ./genesis.json --datadir ./node-data
   sh start-node.sh --validator --image stc-geth:latest
   sh start-node.sh --validator --bootnodes "enode://pubkey@1.2.3.4:30303"
+  STC_CMC_API_KEY=... sh start-node.sh --rpc --oracle
 EOF
 }
 
@@ -198,6 +209,17 @@ parse_args() {
         shift
         ;;
       --force) FORCE=1 ;;
+      --oracle) ORACLE=1 ;;
+      --oracle-key)
+        [ $# -ge 2 ] || die "--oracle-key requires a keystore file"
+        ORACLE_KEY="$2"
+        shift
+        ;;
+      --oracle-password)
+        [ $# -ge 2 ] || die "--oracle-password requires a file"
+        ORACLE_PASSWORD="$2"
+        shift
+        ;;
       --)
         shift
         EXTRA_ARGS+=("$@")
@@ -374,6 +396,29 @@ require_validator_datadir() {
   info "Using validator account ${UNLOCK} from ${DATADIR}"
 }
 
+# The oracle key and its password are mounted read-only; the CoinMarketCap API
+# key reaches geth as GETH_ORACLE_CMC_APIKEY through a temporary env file, so it
+# is not on any command line.
+prepare_oracle() {
+  ORACLE_KEY="${ORACLE_KEY:-${DATADIR}/oracle/keystore.json}"
+  ORACLE_PASSWORD="${ORACLE_PASSWORD:-${DATADIR}/oracle/password.txt}"
+  [ -f "${ORACLE_KEY}" ] || die "No oracle keystore at ${ORACLE_KEY}. Put the oracle key's keystore file there, or pass --oracle-key."
+  [ -f "${ORACLE_PASSWORD}" ] || die "No oracle password file at ${ORACLE_PASSWORD}. Pass --oracle-password."
+  ORACLE_KEY="$(abspath "${ORACLE_KEY}")"
+  ORACLE_PASSWORD="$(abspath "${ORACLE_PASSWORD}")"
+
+  cmc_key="${STC_CMC_API_KEY:-}"
+  if [ -z "${cmc_key}" ] && [ -f "${DATADIR}/oracle/cmc.key" ]; then
+    cmc_key="$(tr -d '[:space:]' < "${DATADIR}/oracle/cmc.key")"
+  fi
+  [ -n "${cmc_key}" ] || die "No CoinMarketCap API key. Set STC_CMC_API_KEY, or put it in ${DATADIR}/oracle/cmc.key."
+  ORACLE_ENV_FILE="$(mktemp)"
+  chmod 600 "${ORACLE_ENV_FILE}"
+  trap 'rm -f "${ORACLE_ENV_FILE}"' EXIT
+  printf 'GETH_ORACLE_CMC_APIKEY=%s\n' "${cmc_key}" > "${ORACLE_ENV_FILE}"
+  info "Price oracle on: keystore ${ORACLE_KEY}"
+}
+
 resolve_paths() {
   if [ -n "${DATADIR_INPUT}" ]; then
     DATADIR="$(abspath "${DATADIR_INPUT}")"
@@ -388,21 +433,8 @@ resolve_paths() {
   fi
 }
 
-init_genesis() {
+run_geth_init() {
   genesis="$1"
-  mkdir -p "${DATADIR}"
-
-  if [ -d "${DATADIR}/geth/chaindata" ] && [ "$(ls -A "${DATADIR}/geth/chaindata" 2>/dev/null || true)" ]; then
-    if [ -f "${DATADIR}/genesis.json" ] && cmp -s "${genesis}" "${DATADIR}/genesis.json"; then
-      info "Chaindata already exists — skipping geth init"
-      return
-    fi
-    warn "Genesis changed. Removing old chaindata (keystore is kept) and re-initializing."
-    rm -rf "${DATADIR}/geth/chaindata" "${DATADIR}/geth/lightchaindata" "${DATADIR}/geth/nodes" "${DATADIR}/geth/LOCK"
-  fi
-
-  cp -f "${genesis}" "${DATADIR}/genesis.json"
-  info "Initializing host datadir from $(basename "${genesis}")"
   docker_bin run --rm \
     --name "${CONTAINER_NAME}-init" \
     --entrypoint geth \
@@ -410,6 +442,37 @@ init_genesis() {
     -v "$(docker_host_path "${genesis}"):/genesis.json:ro" \
     "${IMAGE}" \
     init --datadir "${GETH_DATADIR}" /genesis.json
+}
+
+# Keep a copy of the genesis in use in the datadir (unless it is that file).
+save_genesis_copy() {
+  [ "$1" -ef "${DATADIR}/genesis.json" ] || cp -f "$1" "${DATADIR}/genesis.json"
+}
+
+init_genesis() {
+  genesis="$1"
+  mkdir -p "${DATADIR}"
+
+  if [ -d "${DATADIR}/geth/chaindata" ] && [ "$(ls -A "${DATADIR}/geth/chaindata" 2>/dev/null || true)" ]; then
+    # geth init on an existing chain keeps it and rewrites only the stored
+    # chain config, and only when the genesis config changed, such as a newly
+    # scheduled fork (the compliance hold). It runs on every start, so an
+    # edited genesis is never skipped. The chaindata is never deleted here.
+    info "Chaindata exists — applying $(basename "${genesis}") to the stored chain config (chaindata is kept)"
+    if init_out="$(run_geth_init "${genesis}" 2>&1)"; then
+      save_genesis_copy "${genesis}"
+      return
+    fi
+    printf '%s\n' "${init_out}" >&2
+    if printf '%s' "${init_out}" | grep -q "incompatible genesis"; then
+      die "The genesis block differs from this datadir's chain; chaindata was not changed. To join another chain, remove ${DATADIR}/geth/chaindata yourself and run again."
+    fi
+    die "geth init refused the new genesis; chaindata was not changed. Fix the genesis file (see the error above) and run again."
+  fi
+
+  save_genesis_copy "${genesis}"
+  info "Initializing host datadir from $(basename "${genesis}")"
+  run_geth_init "${genesis}"
 }
 
 wait_for_rpc() {
@@ -530,6 +593,19 @@ start_container() {
     )
   fi
 
+  if [ "${ORACLE}" -eq 1 ]; then
+    docker_args+=(
+      -v "$(docker_host_path "${ORACLE_KEY}"):/oracle/keystore.json:ro"
+      -v "$(docker_host_path "${ORACLE_PASSWORD}"):/oracle/password.txt:ro"
+      --env-file "$(docker_host_path "${ORACLE_ENV_FILE}")"
+    )
+    geth_args+=(
+      --oracle
+      --oracle.keyfile /oracle/keystore.json
+      --oracle.password /oracle/password.txt
+    )
+  fi
+
   if [ ${#EXTRA_ARGS[@]} -gt 0 ]; then
     geth_args+=("${EXTRA_ARGS[@]}")
   fi
@@ -551,6 +627,7 @@ P2P_PORT=${P2P_PORT}
 LOG_MAX_SIZE=${LOG_MAX_SIZE}
 LOG_MAX_FILE=${LOG_MAX_FILE}
 GENESIS=${GENESIS_FILE}
+ORACLE=${ORACLE}
 EOF
 }
 
@@ -566,6 +643,9 @@ main() {
   printf "+  Image:    %s\n" "${IMAGE}"
   printf "+  Genesis:  %s\n" "${GENESIS_FILE}"
   printf "+  Datadir:  %s\n" "${DATADIR}"
+  if [ "${ORACLE}" -eq 1 ]; then
+    printf "+  Oracle:   on (SEP price from CoinMarketCap, hourly)\n"
+  fi
   printf "+------------------------------------------------+${NC}\n"
 
   ensure_image
@@ -573,6 +653,9 @@ main() {
 
   if [ "${MODE}" = "validator" ]; then
     require_validator_datadir
+  fi
+  if [ "${ORACLE}" -eq 1 ]; then
+    prepare_oracle
   fi
 
   init_genesis "${GENESIS_FILE}"

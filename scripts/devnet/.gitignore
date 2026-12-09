@@ -1,0 +1,6 @@
+# Local devnet state: dev-only keys, chain data, logs, binaries and the generated genesis.
+keys/
+data/
+logs/
+bin/
+genesis.json
