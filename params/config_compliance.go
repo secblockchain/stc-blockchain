@@ -17,6 +17,8 @@
 package params
 
 import (
+	"errors"
+	"fmt"
 	"math/big"
 
 	"github.com/ethereum/go-ethereum/common"
@@ -44,4 +46,29 @@ type ComplianceConfig struct {
 	RollingLimitUsd    *math.HexOrDecimal256 `json:"rollingLimitUsd,omitempty"`
 	HoldTimeoutBlocks  uint64                `json:"holdTimeoutBlocks,omitempty"`
 	MaxSettlePerBlock  uint64                `json:"maxSettlePerBlock,omitempty"`
+}
+
+// checkCompliance rejects a compliance fork whose initial parameters would
+// install a contract nobody can govern: no officers, or a quorum of zero, which
+// lets any caller pass the quorum check with no signatures. The rules match
+// the contract's own setOfficers checks.
+func (c *ChainConfig) checkCompliance() error {
+	if c.ComplianceTime == nil {
+		return nil
+	}
+	cfg := c.Compliance
+	if cfg == nil || len(cfg.Officers) == 0 {
+		return errors.New("compliance fork is scheduled but config.compliance lists no officers")
+	}
+	if cfg.Quorum == 0 || cfg.Quorum > uint64(len(cfg.Officers)) {
+		return fmt.Errorf("invalid compliance quorum %d for %d officers", cfg.Quorum, len(cfg.Officers))
+	}
+	seen := make(map[common.Address]bool, len(cfg.Officers))
+	for _, officer := range cfg.Officers {
+		if officer == (common.Address{}) || seen[officer] {
+			return fmt.Errorf("invalid compliance officer %v: zero or listed twice", officer)
+		}
+		seen[officer] = true
+	}
+	return nil
 }

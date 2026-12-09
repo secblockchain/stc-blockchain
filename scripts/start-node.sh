@@ -433,21 +433,8 @@ resolve_paths() {
   fi
 }
 
-init_genesis() {
+run_geth_init() {
   genesis="$1"
-  mkdir -p "${DATADIR}"
-
-  if [ -d "${DATADIR}/geth/chaindata" ] && [ "$(ls -A "${DATADIR}/geth/chaindata" 2>/dev/null || true)" ]; then
-    if [ -f "${DATADIR}/genesis.json" ] && cmp -s "${genesis}" "${DATADIR}/genesis.json"; then
-      info "Chaindata already exists — skipping geth init"
-      return
-    fi
-    warn "Genesis changed. Removing old chaindata (keystore is kept) and re-initializing."
-    rm -rf "${DATADIR}/geth/chaindata" "${DATADIR}/geth/lightchaindata" "${DATADIR}/geth/nodes" "${DATADIR}/geth/LOCK"
-  fi
-
-  cp -f "${genesis}" "${DATADIR}/genesis.json"
-  info "Initializing host datadir from $(basename "${genesis}")"
   docker_bin run --rm \
     --name "${CONTAINER_NAME}-init" \
     --entrypoint geth \
@@ -455,6 +442,37 @@ init_genesis() {
     -v "$(docker_host_path "${genesis}"):/genesis.json:ro" \
     "${IMAGE}" \
     init --datadir "${GETH_DATADIR}" /genesis.json
+}
+
+# Keep a copy of the genesis in use in the datadir (unless it is that file).
+save_genesis_copy() {
+  [ "$1" -ef "${DATADIR}/genesis.json" ] || cp -f "$1" "${DATADIR}/genesis.json"
+}
+
+init_genesis() {
+  genesis="$1"
+  mkdir -p "${DATADIR}"
+
+  if [ -d "${DATADIR}/geth/chaindata" ] && [ "$(ls -A "${DATADIR}/geth/chaindata" 2>/dev/null || true)" ]; then
+    # geth init on an existing chain keeps it and rewrites only the stored
+    # chain config, and only when the genesis config changed, such as a newly
+    # scheduled fork (the compliance hold). It runs on every start, so an
+    # edited genesis is never skipped. The chaindata is never deleted here.
+    info "Chaindata exists — applying $(basename "${genesis}") to the stored chain config (chaindata is kept)"
+    if init_out="$(run_geth_init "${genesis}" 2>&1)"; then
+      save_genesis_copy "${genesis}"
+      return
+    fi
+    printf '%s\n' "${init_out}" >&2
+    if printf '%s' "${init_out}" | grep -q "incompatible genesis"; then
+      die "The genesis block differs from this datadir's chain; chaindata was not changed. To join another chain, remove ${DATADIR}/geth/chaindata yourself and run again."
+    fi
+    die "geth init refused the new genesis; chaindata was not changed. Fix the genesis file (see the error above) and run again."
+  fi
+
+  save_genesis_copy "${genesis}"
+  info "Initializing host datadir from $(basename "${genesis}")"
+  run_geth_init "${genesis}"
 }
 
 wait_for_rpc() {

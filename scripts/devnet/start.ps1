@@ -9,6 +9,9 @@
   .\start.ps1 -Image stc-geth-devnet:feature -Apis eth,net,web3,txpool,debug,compliance -OracleNode node1
 
 .NOTES
+  Every start applies genesis.json to the nodes' stored chain config with geth init, keeping
+  the chain. To schedule a fork on a running devnet: .\stop.ps1, edit genesis.json, .\start.ps1.
+
   -OracleNode runs the compliance price oracle on that node. It needs the dev oracle key as
   keys\oracle\keystore.json with its password in keys\oracle\password.txt, and the
   CoinMarketCap API key in keys\cmc.key (or -CmcKeyFile).
@@ -57,6 +60,20 @@ if ($OracleNode -ne "") {
     if (-not (Test-Path $CmcKeyFile)) { throw "Missing CoinMarketCap API key file $CmcKeyFile" }
     $env:STC_CMC_API_KEY = (Get-Content -Raw $CmcKeyFile).Trim()
 }
+
+# Apply genesis.json to every node's stored chain config. On an existing chain
+# geth init keeps the blocks and rewrites the config only when it changed, so a
+# fork added to genesis.json (such as complianceTime) takes effect on this start.
+$genesisPath = Join-Path $here "genesis.json"
+if (-not (Test-Path $genesisPath)) { throw "Missing $genesisPath; run .\init.ps1 first" }
+foreach ($i in 1..5) {
+    $ErrorActionPreference = "Continue"   # geth logs on stderr
+    $out = & docker run --rm -v "stc-devnet-node${i}:/data" -v "${genesisPath}:/genesis.json:ro" $Image --datadir /data init /genesis.json 2>&1 | ForEach-Object { "$_" }
+    $code = $LASTEXITCODE
+    $ErrorActionPreference = "Stop"
+    if ($code -ne 0) { $out | Write-Host; throw "node${i}: geth init with genesis.json failed; its chain data was not changed" }
+}
+Write-Host "Applied genesis.json to node1..node5"
 
 $ErrorActionPreference = "Continue"   # compose reports progress on stderr
 & docker compose -f (Join-Path $here "docker-compose.yml") up -d 2>&1 | ForEach-Object { "$_" }
