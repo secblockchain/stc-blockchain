@@ -6,14 +6,14 @@
 
 .EXAMPLE
   .\init.ps1 -Image stc-geth-devnet:base
-  .\init.ps1 -Image stc-geth-devnet:feature -ComplianceTime 1765100000 -ComplianceJson .\compliance.json
-  .\init.ps1 -Image stc-geth-devnet:feature -ComplianceTime 0
+  .\init.ps1 -Image stc-geth-devnet:feature -ComplianceBlock 100 -ComplianceJson .\compliance.json
+  .\init.ps1 -Image stc-geth-devnet:feature -ComplianceBlock 0 -ComplianceJson .\keys\compliance.json
 #>
 param(
     # Node image (see build.ps1).
     [string]$Image = "stc-geth-devnet:local",
-    # Unix seconds for config.complianceTime; leave empty to omit the field.
-    [string]$ComplianceTime = "",
+    # Block number for config.complianceBlock; leave empty to omit the field.
+    [string]$ComplianceBlock = "",
     # Path to a JSON object written as config.compliance; leave empty to omit.
     [string]$ComplianceJson = ""
 )
@@ -44,8 +44,8 @@ Invoke-Docker compose -f (Join-Path $here "docker-compose.yml") down | Out-Null
 
 # --- genesis.json -----------------------------------------------------------
 $genesis = Get-Content -Raw (Join-Path $here "genesis.base.json") | ConvertFrom-Json
-if ($ComplianceTime -ne "") {
-    $genesis.config | Add-Member -NotePropertyName complianceTime -NotePropertyValue ([uint64]$ComplianceTime) -Force
+if ($ComplianceBlock -ne "") {
+    $genesis.config | Add-Member -NotePropertyName complianceBlock -NotePropertyValue ([uint64]$ComplianceBlock) -Force
 }
 if ($ComplianceJson -ne "") {
     $compliance = Get-Content -Raw (Resolve-Path $ComplianceJson) | ConvertFrom-Json
@@ -53,7 +53,7 @@ if ($ComplianceJson -ne "") {
 }
 $genesisPath = Join-Path $here "genesis.json"
 [System.IO.File]::WriteAllText($genesisPath, ($genesis | ConvertTo-Json -Depth 100), $utf8)
-Write-Host "Wrote $genesisPath (complianceTime=$(if ($ComplianceTime -ne '') { $ComplianceTime } else { 'unset' }), compliance=$(if ($ComplianceJson -ne '') { $ComplianceJson } else { 'unset' }))"
+Write-Host "Wrote $genesisPath (complianceBlock=$(if ($ComplianceBlock -ne '') { $ComplianceBlock } else { 'unset' }), compliance=$(if ($ComplianceJson -ne '') { $ComplianceJson } else { 'unset' }))"
 
 # --- staging (host) and data volumes ------------------------------------------
 # data\nodeN on the host only holds the generated config.toml; chain data, keystore

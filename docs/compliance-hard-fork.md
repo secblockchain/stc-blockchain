@@ -1,15 +1,15 @@
 # Compliance hold hard fork
 
-The compliance hold changes consensus rules. In the first block at or after
-`complianceTime`, every node installs the ComplianceHold contract at
+The compliance hold changes consensus rules. In block `complianceBlock`, every
+node installs the ComplianceHold contract at
 `0x000000000000000000000000000000000000100A`, and from the next block on
 large transfers are held until officers release or refund them. A node that
 does not have the fork in its chain config computes a different state for
 that block and drops off the chain. Every node (validators, RPC nodes and
-explorer nodes) must be upgraded before the fork time.
+explorer nodes) must be upgraded before the chain reaches the fork block.
 
 The chain keeps its history: nothing is re-initialized and no chaindata is
-deleted. Until the fork time the new release behaves like the old one.
+deleted. Until the fork block the new release behaves like the old one.
 
 ## Networks
 
@@ -29,14 +29,22 @@ run it without problems.
 
 | Field | Meaning |
 |---|---|
-| `complianceTime` | Fork time, Unix seconds. Leave every operator time to upgrade: days on the testnet, longer on mainnet. |
+| `complianceBlock` | Fork block number. Leave every operator time to upgrade: days on the testnet, longer on mainnet. Blocks come every 3 seconds, so the fork block is about the current block + seconds until the fork / 3 (28,800 blocks a day). |
 | `officers` | Officer addresses. Use dedicated keys, ideally hardware wallets. |
 | `quorum` | Officer signatures needed for a decision, from 1 to the number of officers. |
 | `oracle` | Address of the oracle key that pushes the SEP/USD price. |
-| `initialPriceUsdE18` | SEP price in USD × 10^18 at the fork, such as `58515235414024580` for $0.0585. Take it from CoinMarketCap shortly before publishing the file. Each oracle push may move the price by at most 20%. If the market has moved further by the fork time, officers set the price with `setPrice`. |
+| `initialPriceUsdE18` | SEP price in USD × 10^18 at the fork, such as `58515235414024580` for $0.0585. Take it from CoinMarketCap shortly before publishing the file. Each oracle push may move the price by at most 20%. If the market has moved further by the fork, officers set the price with `setPrice`. |
 | `holdTimeoutBlocks` | Blocks before an undecided hold is refunded. Default 201600 (7 days of 3 s blocks). |
 | `maxSettlePerBlock` | Decided holds settled per block. Default 50. |
 | `holdThresholdUsd`, `rollingLimitUsd` | USD × 10^18. Both default to $10,000. |
+
+Read the current block from the network's public RPC:
+
+```sh
+curl -s -X POST -H 'Content-Type: application/json' \
+  --data '{"jsonrpc":"2.0","id":1,"method":"eth_blockNumber","params":[]}' \
+  https://testnet-rpc.stcexplorer.io
+```
 
 The node refuses to start if the fork is scheduled with no officers, with a
 quorum of 0 or above the number of officers, or with an officer that is the
@@ -57,7 +65,7 @@ other genesis field is a different genesis block, and the node refuses it.
   "config": {
     "chainId": 19517,
     "...": "existing fields unchanged",
-    "complianceTime": 1798761600,
+    "complianceBlock": 2700000,
     "compliance": {
       "officers": [
         "0x1111111111111111111111111111111111111111",
@@ -82,7 +90,7 @@ price installs a different contract state at the fork and drops off the chain.
 sha256sum genesis.json
 ```
 
-## 3. Upgrade every node before the fork time
+## 3. Upgrade every node before the fork block
 
 On each node, stop it, then start it again with the new image and the new
 genesis, using the same options as before:
@@ -96,23 +104,23 @@ bash scripts/start-node.sh --genesis ./genesis.json --datadir ./node-data \
 `start-node.sh` runs `geth init` with the genesis on every start. On an
 existing chain this keeps the chaindata and rewrites only the stored chain
 config. It stops without touching the chaindata if the genesis block differs
-or the change is not allowed, for example moving a fork time that has already
-passed.
+or the change is not allowed, for example moving a fork block the chain has
+already passed.
 
 Use the new image for this step. An older release does not know the
 compliance fields: it ignores them, and the node does not fork.
 
-Check the node after the restart:
+Check the node after the restart. It must print the fork block:
 
 ```sh
-docker logs stc-node 2>&1 | grep "Compliance hold"
-# Compliance hold: @1798761600
+docker exec stc-node geth attach --exec 'admin.nodeInfo.protocols.eth.config.complianceBlock' /tmp/geth.ipc
 ```
 
 ## 4. Start the oracle on one node
 
 Run the price oracle on exactly one node, with the key whose address is
-`oracle` and a CoinMarketCap API key:
+`oracle` and a CoinMarketCap API key. The oracle account pays gas for its
+price transactions, so give it some SEP.
 
 ```sh
 STC_CMC_API_KEY=... bash scripts/start-node.sh ... --oracle \
@@ -121,17 +129,17 @@ STC_CMC_API_KEY=... bash scripts/start-node.sh ... --oracle \
 ```
 
 The node it runs on does not matter; the key does. Its first push is due one
-hour after the fork.
+hour after the fork block.
 
 ## 5. Check the fork
 
-After the fork time, on several nodes:
+After the fork block, on several nodes:
 
 ```sh
 docker logs stc-node 2>&1 | grep "Installed ComplianceHold"
 
 curl -s -X POST -H 'Content-Type: application/json' \
-  --data '{"jsonrpc":"2.0","id":1,"method":"compliance_params","params":[]}' \
+  --data '{"jsonrpc":"2.0","id":1,"method":"compliance_params","params":["latest"]}' \
   http://127.0.0.1:8545
 ```
 
@@ -139,11 +147,11 @@ Every node must report the same officers, quorum, price and timeout.
 
 ## Changing the plan
 
-- **Before the fork time** the fork can be moved or cancelled: publish a
-  genesis with a new `complianceTime`, or without the two fields, and restart
+- **Before the fork block** the fork can be moved or cancelled: publish a
+  genesis with a new `complianceBlock`, or without the two fields, and restart
   every node with it as in step 3.
-- **After the fork time** the fork time can no longer be changed, and
-  `geth init` refuses a genesis that tries.
+- **After the fork block** it can no longer be changed, and `geth init`
+  refuses a genesis that tries.
 - **A node that missed the fork** stops importing blocks at the fork block.
   Upgrade it as in step 3 and it continues from there. A validator that kept
   sealing on the old rules has a chain of its own past the fork and must be
@@ -152,4 +160,4 @@ Every node must report the same officers, quorum, price and timeout.
   when they sync past it.
 
 Do not use `--override.compliance` on these networks. It sets only the fork
-time, on the node it is given to, and is meant for tests.
+block, on the node it is given to, and is meant for tests.

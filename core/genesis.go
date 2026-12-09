@@ -335,7 +335,7 @@ func (o *ChainOverrides) apply(cfg *params.ChainConfig) error {
 		cfg.PasteurTime = o.OverridePasteur
 	}
 	if o.OverrideCompliance != nil {
-		cfg.ComplianceTime = o.OverrideCompliance
+		cfg.ComplianceBlock = new(big.Int).SetUint64(*o.OverrideCompliance)
 	}
 	if o.OverrideBPO1 != nil {
 		cfg.BPO1Time = o.OverrideBPO1

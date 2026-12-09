@@ -267,7 +267,7 @@ func New(stack *node.Node, config *ethconfig.Config) (*Ethereum, error) {
 		overrides.OverridePasteur = config.OverridePasteur
 	}
 	if config.OverrideCompliance != nil {
-		chainConfig.ComplianceTime = config.OverrideCompliance
+		chainConfig.ComplianceBlock = new(big.Int).SetUint64(*config.OverrideCompliance)
 		overrides.OverrideCompliance = config.OverrideCompliance
 	}
 	if config.OverrideBPO1 != nil {

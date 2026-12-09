@@ -317,7 +317,7 @@ var (
 	}
 	OverrideCompliance = &cli.Uint64Flag{
 		Name:     "override.compliance",
-		Usage:    "Manually specify the compliance hold fork timestamp, overriding the bundled setting",
+		Usage:    "Manually specify the compliance hold fork block, overriding the bundled setting",
 		Category: flags.EthCategory,
 	}
 	OverrideBPO1 = &cli.Uint64Flag{

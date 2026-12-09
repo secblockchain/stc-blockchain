@@ -45,11 +45,11 @@ func RuntimeCode() []byte {
 }
 
 // Finalize runs at the end of every block, in stcons Finalize and
-// finalizeAndAssemble, in the same position on both paths. The first block at
-// or after the fork installs the contract; every block after that settles
+// finalizeAndAssemble, in the same position on both paths. The fork block
+// installs the contract; every block after that settles
 // decided holds and refunds expired ones.
 func Finalize(config *params.ChainConfig, db StateDB, number *big.Int, time uint64) {
-	if config == nil || !config.IsCompliance(number, time) {
+	if config == nil || !config.IsCompliance(number) {
 		return
 	}
 	if db.GetCodeSize(ContractAddress) == 0 {
