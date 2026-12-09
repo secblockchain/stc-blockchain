@@ -97,8 +97,7 @@ func newEnv(t *testing.T) *testEnv {
 	}
 	config := *params.MergedTestChainConfig
 	config.ChainID = chainID
-	zero := uint64(0)
-	config.ComplianceTime = &zero
+	config.ComplianceBlock = big.NewInt(0)
 	config.Compliance = &params.ComplianceConfig{
 		Officers:           officers,
 		Quorum:             2,
@@ -526,8 +525,7 @@ func TestExemptions(t *testing.T) {
 	}
 	// Before the fork nothing is held.
 	e.vmConfig = vm.Config{}
-	later := uint64(1 << 40)
-	e.config.ComplianceTime = &later
+	e.config.ComplianceBlock = big.NewInt(1 << 40)
 	if _, err := e.send(alice, bob, sepAmount(20_000)); err != nil {
 		t.Fatal(err)
 	}

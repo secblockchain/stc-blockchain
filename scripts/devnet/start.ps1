@@ -63,7 +63,7 @@ if ($OracleNode -ne "") {
 
 # Apply genesis.json to every node's stored chain config. On an existing chain
 # geth init keeps the blocks and rewrites the config only when it changed, so a
-# fork added to genesis.json (such as complianceTime) takes effect on this start.
+# fork added to genesis.json (such as complianceBlock) takes effect on this start.
 $genesisPath = Join-Path $here "genesis.json"
 if (-not (Test-Path $genesisPath)) { throw "Missing $genesisPath; run .\init.ps1 first" }
 foreach ($i in 1..5) {

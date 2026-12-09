@@ -53,7 +53,7 @@ type ComplianceConfig struct {
 // lets any caller pass the quorum check with no signatures. The rules match
 // the contract's own setOfficers checks.
 func (c *ChainConfig) checkCompliance() error {
-	if c.ComplianceTime == nil {
+	if c.ComplianceBlock == nil {
 		return nil
 	}
 	cfg := c.Compliance

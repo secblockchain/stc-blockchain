@@ -17,6 +17,7 @@
 package params
 
 import (
+	"math/big"
 	"testing"
 
 	"github.com/ethereum/go-ethereum/common"
@@ -25,24 +26,24 @@ import (
 func TestCheckCompliance(t *testing.T) {
 	a := common.HexToAddress("0x01")
 	b := common.HexToAddress("0x02")
-	forkTime := uint64(1000)
+	forkBlock := big.NewInt(1000)
 	tests := []struct {
-		name string
-		time *uint64
-		cfg  *ComplianceConfig
-		ok   bool
+		name  string
+		block *big.Int
+		cfg   *ComplianceConfig
+		ok    bool
 	}{
 		{"no fork", nil, nil, true},
-		{"fork without config", &forkTime, nil, false},
-		{"no officers", &forkTime, &ComplianceConfig{Quorum: 1}, false},
-		{"zero quorum", &forkTime, &ComplianceConfig{Officers: []common.Address{a, b}}, false},
-		{"quorum above officers", &forkTime, &ComplianceConfig{Officers: []common.Address{a, b}, Quorum: 3}, false},
-		{"zero officer", &forkTime, &ComplianceConfig{Officers: []common.Address{a, {}}, Quorum: 1}, false},
-		{"duplicate officer", &forkTime, &ComplianceConfig{Officers: []common.Address{a, a}, Quorum: 1}, false},
-		{"valid", &forkTime, &ComplianceConfig{Officers: []common.Address{a, b}, Quorum: 2}, true},
+		{"fork without config", forkBlock, nil, false},
+		{"no officers", forkBlock, &ComplianceConfig{Quorum: 1}, false},
+		{"zero quorum", forkBlock, &ComplianceConfig{Officers: []common.Address{a, b}}, false},
+		{"quorum above officers", forkBlock, &ComplianceConfig{Officers: []common.Address{a, b}, Quorum: 3}, false},
+		{"zero officer", forkBlock, &ComplianceConfig{Officers: []common.Address{a, {}}, Quorum: 1}, false},
+		{"duplicate officer", forkBlock, &ComplianceConfig{Officers: []common.Address{a, a}, Quorum: 1}, false},
+		{"valid", forkBlock, &ComplianceConfig{Officers: []common.Address{a, b}, Quorum: 2}, true},
 	}
 	for _, tt := range tests {
-		c := &ChainConfig{ComplianceTime: tt.time, Compliance: tt.cfg}
+		c := &ChainConfig{ComplianceBlock: tt.block, Compliance: tt.cfg}
 		if err := c.CheckConfigForkOrder(); (err == nil) != tt.ok {
 			t.Errorf("%s: got error %v, want ok=%v", tt.name, err, tt.ok)
 		}

@@ -681,9 +681,6 @@ type ChainConfig struct {
 	AmsterdamTime  *uint64 `json:"amsterdamTime,omitempty"`  // Amsterdam switch time (nil = no fork, 0 = already on amsterdam)
 	UBTTime        *uint64 `json:"ubtTime,omitempty"`        // UBT switch time (nil = no fork, 0 = already on UBT)
 
-	// ComplianceTime activates the STC AML compliance hold (nil = no fork).
-	ComplianceTime *uint64 `json:"complianceTime,omitempty"`
-
 	// TerminalTotalDifficulty is the amount of total difficulty reached by
 	// the network that triggers the consensus upgrade.
 	TerminalTotalDifficulty *big.Int `json:"terminalTotalDifficulty,omitempty"`
@@ -719,6 +716,9 @@ type ChainConfig struct {
 	PlatoBlock      *big.Int `json:"platoBlock,omitempty"`      // platoBlock switch block (nil = no fork, 0 = already activated)
 	HertzBlock      *big.Int `json:"hertzBlock,omitempty"`      // hertzBlock switch block (nil = no fork, 0 = already activated)
 	HertzfixBlock   *big.Int `json:"hertzfixBlock,omitempty"`   // hertzfixBlock switch block (nil = no fork, 0 = already activated)
+
+	// ComplianceBlock activates the STC AML compliance hold (nil = no fork).
+	ComplianceBlock *big.Int `json:"complianceBlock,omitempty"`
 
 	// Various consensus engines
 	Ethash             *EthashConfig       `json:"ethash,omitempty"`
@@ -782,8 +782,8 @@ func (c *ChainConfig) Description() string {
 	default:
 		banner += "Consensus: unknown\n"
 	}
-	if c.ComplianceTime != nil {
-		banner += fmt.Sprintf("Compliance hold: @%d\n", *c.ComplianceTime)
+	if c.ComplianceBlock != nil {
+		banner += fmt.Sprintf("Compliance hold: #%v\n", c.ComplianceBlock)
 	}
 
 	return banner
@@ -1406,18 +1406,9 @@ func (c *ChainConfig) IsOnPasteur(currentBlockNumber *big.Int, lastBlockTime uin
 	return !c.IsPasteur(lastBlockNumber, lastBlockTime) && c.IsPasteur(currentBlockNumber, currentBlockTime)
 }
 
-// IsCompliance returns whether time is either equal to the compliance fork time or greater.
-func (c *ChainConfig) IsCompliance(num *big.Int, time uint64) bool {
-	return c.IsLondon(num) && isTimestampForked(c.ComplianceTime, time)
-}
-
-// IsOnCompliance returns whether currentBlockTime is the first block time at or after the compliance fork time.
-func (c *ChainConfig) IsOnCompliance(currentBlockNumber *big.Int, lastBlockTime uint64, currentBlockTime uint64) bool {
-	lastBlockNumber := new(big.Int)
-	if currentBlockNumber.Cmp(big.NewInt(1)) >= 0 {
-		lastBlockNumber.Sub(currentBlockNumber, big.NewInt(1))
-	}
-	return !c.IsCompliance(lastBlockNumber, lastBlockTime) && c.IsCompliance(currentBlockNumber, currentBlockTime)
+// IsCompliance returns whether num is either equal to the compliance fork block or greater.
+func (c *ChainConfig) IsCompliance(num *big.Int) bool {
+	return c.IsLondon(num) && isBlockForked(c.ComplianceBlock, num)
 }
 
 // IsBPO1 returns whether time is either equal to the BPO1 fork time or greater.
@@ -1724,6 +1715,9 @@ func (c *ChainConfig) checkCompatible(newcfg *ChainConfig, headNumber *big.Int, 
 	if isForkBlockIncompatible(c.HertzfixBlock, newcfg.HertzfixBlock, headNumber) {
 		return newBlockCompatError("hertzfix fork block", c.HertzfixBlock, newcfg.HertzfixBlock)
 	}
+	if isForkBlockIncompatible(c.ComplianceBlock, newcfg.ComplianceBlock, headNumber) {
+		return newBlockCompatError("Compliance fork block", c.ComplianceBlock, newcfg.ComplianceBlock)
+	}
 	if isForkTimestampIncompatible(c.ShanghaiTime, newcfg.ShanghaiTime, headTimestamp) {
 		return newTimestampCompatError("Shanghai fork timestamp", c.ShanghaiTime, newcfg.ShanghaiTime)
 	}
@@ -1771,9 +1765,6 @@ func (c *ChainConfig) checkCompatible(newcfg *ChainConfig, headNumber *big.Int, 
 	}
 	if isForkTimestampIncompatible(c.PasteurTime, newcfg.PasteurTime, headTimestamp) {
 		return newTimestampCompatError("Pasteur fork timestamp", c.PasteurTime, newcfg.PasteurTime)
-	}
-	if isForkTimestampIncompatible(c.ComplianceTime, newcfg.ComplianceTime, headTimestamp) {
-		return newTimestampCompatError("Compliance fork timestamp", c.ComplianceTime, newcfg.ComplianceTime)
 	}
 	if isForkTimestampIncompatible(c.UBTTime, newcfg.UBTTime, headTimestamp) {
 		return newTimestampCompatError("UBT fork timestamp", c.UBTTime, newcfg.UBTTime)
@@ -2137,7 +2128,7 @@ func (c *ChainConfig) Rules(num *big.Int, isMerge bool, timestamp uint64) Rules 
 		IsOsaka:          (isMerge || c.IsInSTC()) && c.IsOsaka(num, timestamp),
 		IsMendel:         c.IsMendel(num, timestamp),
 		IsPasteur:        c.IsPasteur(num, timestamp),
-		IsCompliance:     c.IsCompliance(num, timestamp),
+		IsCompliance:     c.IsCompliance(num),
 		IsAmsterdam:      (isMerge || c.IsInSTC()) && c.IsAmsterdam(num, timestamp),
 		IsUBT:            isUBT,
 		IsEIP4762:        isUBT,
