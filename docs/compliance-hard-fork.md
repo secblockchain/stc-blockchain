@@ -98,8 +98,13 @@ genesis, using the same options as before:
 ```sh
 bash scripts/stop-node.sh
 bash scripts/start-node.sh --genesis ./genesis.json --datadir ./node-data \
-  --image ghcr.io/<org>/<image>:<release> [--validator] [--rpc] ...
+  --image ghcr.io/<org>/<image>:<release> [--validator | --rpc] ...
 ```
+
+`--validator` and `--rpc` cannot be combined: a validator's key is unlocked, so
+an open RPC port lets anyone who reaches it spend the validator's funds. If a
+node ran with both, stop it, move its funds and rotate its key. Serve RPC from a
+separate node.
 
 `start-node.sh` runs `geth init` with the genesis on every start. On an
 existing chain this keeps the chaindata and rewrites only the stored chain
