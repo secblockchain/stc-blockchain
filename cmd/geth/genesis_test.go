@@ -22,6 +22,8 @@ import (
 	"path/filepath"
 	"strconv"
 	"testing"
+
+	"github.com/ethereum/go-ethereum/core"
 )
 
 var customGenesisTests = []struct {
@@ -94,6 +96,48 @@ func TestCustomGenesis(t *testing.T) {
 			"--exec", tt.query, "console")
 		geth.ExpectRegexp(tt.result)
 		geth.ExpectExit()
+	}
+}
+
+// Tests that a NetworkId in the config file does not replace the genesis a node
+// was initialized with, and still selects the built-in one for an empty datadir.
+func TestConfigFileNetworkId(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct {
+		id      uint64
+		builtin *core.Genesis
+	}{
+		{19518, core.DefaultSTCGenesisBlock()},
+		{19517, core.DefaultStcTestnetGenesisBlock()},
+	} {
+		dir := t.TempDir()
+		config := filepath.Join(dir, "config.toml")
+		if err := os.WriteFile(config, []byte(fmt.Sprintf("[Eth]\nNetworkId = %d\n", tt.id)), 0600); err != nil {
+			t.Fatal(err)
+		}
+		genesis := filepath.Join(dir, "genesis.json")
+		if err := os.WriteFile(genesis, []byte(fmt.Sprintf(`{
+			"alloc"      : {},
+			"difficulty" : "0x20000",
+			"gasLimit"   : "0x2fefd8",
+			"nonce"      : "0x0000000000001338",
+			"config"     : {"chainId": %d, "terminalTotalDifficulty": 0}
+		}`, tt.id)), 0600); err != nil {
+			t.Fatal(err)
+		}
+		initialized, empty := filepath.Join(dir, "initialized"), filepath.Join(dir, "empty")
+		runGeth(t, "--datadir", initialized, "init", genesis).WaitExit()
+
+		query := func(datadir, query, result string) {
+			geth := runGeth(t, "--config", config, "--syncmode=full", "--cache", "16",
+				"--datadir", datadir, "--maxpeers", "0", "--port", "0",
+				"--nodiscover", "--nat", "none", "--ipcdisable",
+				"--exec", query, "console")
+			geth.ExpectRegexp(result)
+			geth.ExpectExit()
+		}
+		query(initialized, "eth.getBlock(0).nonce + ' ' + net.version", fmt.Sprintf("0x0000000000001338 %d", tt.id))
+		query(empty, "eth.getBlock(0).hash", tt.builtin.ToBlock().Hash().Hex())
 	}
 }
 

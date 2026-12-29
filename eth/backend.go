@@ -157,6 +157,19 @@ type Ethereum struct {
 	stopCh   chan struct{}
 }
 
+// defaultGenesis returns the built-in genesis of the STC network with the given
+// network ID, or nil if there is none.
+func defaultGenesis(networkID uint64) *core.Genesis {
+	switch networkID {
+	case params.STCChainConfig.ChainID.Uint64():
+		return core.DefaultSTCGenesisBlock()
+	case params.StcTestnetConfig.ChainID.Uint64():
+		return core.DefaultStcTestnetGenesisBlock()
+	default:
+		return nil
+	}
+}
+
 // New creates a new Ethereum object (including the initialisation of the common Ethereum object),
 // whose lifecycle will be managed by the provided node.
 func New(stack *node.Node, config *ethconfig.Config) (*Ethereum, error) {
@@ -221,6 +234,11 @@ func New(stack *node.Node, config *ethconfig.Config) (*Ethereum, error) {
 		}
 	}
 
+	// An empty database gets the built-in genesis of the configured network. A
+	// database that already has a genesis keeps it, whatever the network ID is.
+	if config.Genesis == nil && rawdb.ReadCanonicalHash(chainDb, 0) == (common.Hash{}) {
+		config.Genesis = defaultGenesis(config.NetworkId)
+	}
 	// Here we determine genesis hash and active ChainConfig.
 	// We need these to figure out the consensus parameters and to set up history pruning.
 	chainConfig, genesisHash, err := core.LoadChainConfig(chainDb, config.Genesis)
