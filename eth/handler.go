@@ -502,6 +502,8 @@ func (h *handler) runEthPeer(peer *eth.Peer, handler eth.Handler) error {
 		}
 		h.peersPerIP[remoteIP] = h.peersPerIP[remoteIP] + 1
 		h.peerPerIPLock.Unlock()
+		// Release the slot on every exit, even if the peer became trusted meanwhile.
+		defer h.releasePeerIP(remoteIP)
 	}
 
 	// Register the peer locally
@@ -687,26 +689,15 @@ func (h *handler) unregisterPeer(id string) {
 	if err := h.peers.unregisterPeer(id); err != nil {
 		logger.Error("Ethereum peer removal failed", "err", err)
 	}
+}
 
-	peerInfo := peer.Peer.Info()
-	remoteAddr := peerInfo.Network.RemoteAddress
-	indexIP := strings.LastIndex(remoteAddr, ":")
-	if indexIP == -1 {
-		// there could be no IP address, such as a pipe
-		peer.Log().Debug("unregisterPeer", "name", peerInfo.Name, "no ip address, remoteAddress", remoteAddr)
-	} else if !peerInfo.Network.Trusted {
-		remoteIP := remoteAddr[:indexIP]
-		h.peerPerIPLock.Lock()
-		if h.peersPerIP[remoteIP] <= 0 {
-			peer.Log().Error("unregisterPeer without record", "name", peerInfo.Name, "remoteAddress", remoteAddr)
-		} else {
-			h.peersPerIP[remoteIP] = h.peersPerIP[remoteIP] - 1
-			logger.Debug("unregisterPeer", "name", peerInfo.Name, "connectNum", h.peersPerIP[remoteIP])
-			if h.peersPerIP[remoteIP] == 0 {
-				delete(h.peersPerIP, remoteIP)
-			}
-		}
-		h.peerPerIPLock.Unlock()
+// releasePeerIP returns the per-IP slot that runEthPeer reserved for a peer.
+func (h *handler) releasePeerIP(ip string) {
+	h.peerPerIPLock.Lock()
+	defer h.peerPerIPLock.Unlock()
+
+	if h.peersPerIP[ip]--; h.peersPerIP[ip] <= 0 {
+		delete(h.peersPerIP, ip)
 	}
 }
 
