@@ -7,7 +7,7 @@
       "baseFeeUpdateFraction": 3338477
     },
     "chainId": "0x88bb0",
-    "forkId": "0xcd36a67e",
+    "forkId": "0x23272cd9",
     "precompiles": {
       "BLAKE2F": "0x0000000000000000000000000000000000000009",
       "BN254_ADD": "0x0000000000000000000000000000000000000006",
@@ -32,7 +32,7 @@
       "baseFeeUpdateFraction": 5007716
     },
     "chainId": "0x88bb0",
-    "forkId": "0x738a7ec5",
+    "forkId": "0xa00a8d6c",
     "precompiles": {
       "BLAKE2F": "0x0000000000000000000000000000000000000009",
       "BLS12_G1ADD": "0x000000000000000000000000000000000000000b",
@@ -68,7 +68,7 @@
       "baseFeeUpdateFraction": 5007716
     },
     "chainId": "0x88bb0",
-    "forkId": "0x738a7ec5",
+    "forkId": "0xa00a8d6c",
     "precompiles": {
       "BLAKE2F": "0x0000000000000000000000000000000000000009",
       "BLS12_G1ADD": "0x000000000000000000000000000000000000000b",
