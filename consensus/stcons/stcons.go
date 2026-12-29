@@ -1246,17 +1246,21 @@ func (p *Stcons) finalityRewardWeights(chain consensus.ChainHeaderReader, header
 	}
 
 	// Collect the headers first: the set of an epoch depends on its start block,
-	// which the backward walk reaches last.
+	// which the backward walk reaches last. They do not fit in the header cache of
+	// the chain, so keep them by hash to not read the voted blocks from disk again.
 	var (
-		head  = header
-		heads = make([]*types.Header, 0, interval)
+		head   = header
+		heads  = make([]*types.Header, 0, interval)
+		byHash = make(map[common.Hash]*types.Header, interval)
 	)
 	for height := currentHeight - 1; height+interval >= currentHeight && height >= 1; height-- {
-		head = chain.GetHeaderByHash(head.ParentHash)
+		hash := head.ParentHash
+		head = chain.GetHeader(hash, height)
 		if head == nil {
 			return nil, fmt.Errorf("header is nil at height %d", height)
 		}
 		heads = append(heads, head)
+		byHash[hash] = head
 		if height%epochLength == 0 {
 			if err := snaps.addEpoch(head); err != nil {
 				return nil, err
@@ -1273,7 +1277,10 @@ func (p *Stcons) finalityRewardWeights(chain consensus.ChainHeaderReader, header
 		if voteAttestation == nil {
 			continue
 		}
-		justifiedBlock := chain.GetHeaderByHash(voteAttestation.Data.TargetHash)
+		justifiedBlock := byHash[voteAttestation.Data.TargetHash]
+		if justifiedBlock == nil {
+			justifiedBlock = chain.GetHeaderByHash(voteAttestation.Data.TargetHash)
+		}
 		if justifiedBlock == nil {
 			log.Warn("justifiedBlock is nil at height %d", voteAttestation.Data.TargetNumber)
 			continue

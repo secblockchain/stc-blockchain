@@ -222,8 +222,8 @@ func TestFinalityRewardWeightsCost(t *testing.T) {
 	if len(weights) == 0 {
 		t.Fatal("no weights")
 	}
-	// Two per block of the walk, the rest for a few snapshot rebuilds.
-	if limit := 4 * finalityRewardInterval; chain.reads > limit {
+	// One per block of the walk, the rest for a few snapshot rebuilds.
+	if limit := 2 * finalityRewardInterval; chain.reads > limit {
 		t.Errorf("walk read %d headers, want at most %d", chain.reads, limit)
 	}
 }
