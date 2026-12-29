@@ -52,6 +52,7 @@ import (
 const (
 	inMemorySnapshots  = 1280  // Number of recent snapshots to keep in memory; a buffer exceeding the EpochLength
 	inMemorySignatures = 4096  // Number of recent block signatures to keep in memory
+	inMemoryIncomes    = 128   // Number of recent block incomes to keep in memory
 	inMemoryHeaders    = 86400 // Number of recent headers to keep in memory for double sign detection,
 
 	checkpointInterval = 1024 // Number of blocks after which to save the snapshot to the database
@@ -243,6 +244,7 @@ type Stcons struct {
 	recentHeaders *lru.Cache[string, common.Hash]
 	// Recent headers to check for double signing: key includes block number and miner. value is the block header
 	// If same key's value already exists for different block header roots then double sign is detected
+	recentIncomes *lru.Cache[common.Hash, *uint256.Int] // Income distributed by recently finalized blocks
 
 	signer types.Signer
 
@@ -304,6 +306,7 @@ func New(
 		recentSnaps:     lru.NewCache[common.Hash, *Snapshot](inMemorySnapshots),
 		recentHeaders:   lru.NewCache[string, common.Hash](inMemoryHeaders),
 		signatures:      lru.NewCache[common.Hash, common.Address](inMemorySignatures),
+		recentIncomes:   lru.NewCache[common.Hash, *uint256.Int](inMemoryIncomes),
 		validatorSetABI: vABI,
 		slashABI:        sABI,
 		stakeHubABI:     stABI,
@@ -1444,6 +1447,7 @@ func (p *Stcons) Finalize(chain consensus.ChainHeaderReader, header *types.Heade
 		intentionalDelayMiningCounter.Inc(1)
 		log.Warn("intentional delay mining detected", "validator", val, "number", header.Number, "hash", header.Hash())
 	}
+	p.recentIncomes.Add(header.Hash(), state.GetBalance(consensus.SystemAddress).Clone())
 	err = p.distributeIncoming(val, state, header, cx, txs, receipts, systemTxs, usedGas, systemTxImporting, tracer)
 	if err != nil {
 		return err
@@ -1926,6 +1930,17 @@ func (p *Stcons) isIntentionalDelayMining(chain consensus.ChainHeaderReader, hea
 		header.Difficulty.Cmp(diffInTurn) == 0 && parent.Difficulty.Cmp(diffInTurn) == 0 &&
 		parent.MilliTimestamp()+blockInterval < header.MilliTimestamp()
 	return isIntentional, nil
+}
+
+// BlockIncome returns the amount a recently finalized block distributed to its
+// validator: tx fees, blob fees and any direct transfers to SystemAddress.
+// It reports false if the block was not finalized recently.
+func (p *Stcons) BlockIncome(hash common.Hash) (*big.Int, bool) {
+	income, ok := p.recentIncomes.Get(hash)
+	if !ok {
+		return nil, false
+	}
+	return income.ToBig(), true
 }
 
 // distributeIncoming distributes system incoming of the block
