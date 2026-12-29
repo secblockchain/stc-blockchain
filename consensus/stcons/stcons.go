@@ -125,6 +125,9 @@ var (
 	// to contain a 65 byte secp256k1 signature.
 	errMissingSignature = errors.New("extra-data 65 byte signature suffix missing")
 
+	// errNonCanonicalSignature is returned if the seal is not a canonical low-s signature.
+	errNonCanonicalSignature = errors.New("extra-data signature is not canonical")
+
 	// errExtraValidators is returned if non-sprint-end block contain validator data in
 	// their extra-data fields.
 	errExtraValidators = errors.New("non-sprint-end block contains extra validator list")
@@ -617,6 +620,25 @@ func (p *Stcons) VerifyUnsealedHeader(chain consensus.ChainHeaderReader, header 
 		}
 	}
 
+	// The block hash covers these optional fields but the seal does not, so before
+	// Amsterdam they must be absent: otherwise any peer could set them on a sealed
+	// block and get a second valid block with a different hash.
+	if !chain.Config().IsAmsterdam(header.Number, header.Time) {
+		if header.BlockAccessListHash != nil {
+			return fmt.Errorf("invalid BlockAccessListHash, have %#x, expected nil", *header.BlockAccessListHash)
+		}
+		if header.SlotNumber != nil {
+			return fmt.Errorf("invalid SlotNumber, have %d, expected nil", *header.SlotNumber)
+		}
+	} else {
+		if header.BlockAccessListHash == nil {
+			return errors.New("header has nil BlockAccessListHash after Amsterdam")
+		}
+		if header.SlotNumber == nil {
+			return errors.New("header has nil SlotNumber after Amsterdam")
+		}
+	}
+
 	// All basic checks passed, verify cascading fields
 	return p.verifyCascadingFields(chain, header, parents)
 }
@@ -887,6 +909,13 @@ func (p *Stcons) verifySeal(chain consensus.ChainHeaderReader, header *types.Hea
 			"parent", header.ParentHash, "coinbase", header.Coinbase, "extra", common.Bytes2Hex(header.Extra))
 		verifyVoteAttestationErrorCounter.Inc(1)
 		return err
+	}
+
+	// Accept only the canonical (low-s) form of the signature. Anyone can compute the
+	// other form, which has the same signer but gives the block a different hash.
+	sig := header.Extra[len(header.Extra)-extraSeal:]
+	if !crypto.ValidateSignatureValues(sig[64], new(big.Int).SetBytes(sig[:32]), new(big.Int).SetBytes(sig[32:64]), true) {
+		return errNonCanonicalSignature
 	}
 
 	// Resolve the authorization key and check against validators
