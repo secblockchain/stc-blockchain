@@ -362,6 +362,12 @@ func (s *Snapshot) apply(headers []*types.Header, chain consensus.ChainHeaderRea
 				snap.Recents = make(map[uint64]common.Address)
 				log.Debug("Recents are cleared up", "blockNumber", number)
 			}
+			// Only the marker of the current epoch is needed, drop the older ones.
+			for key, recent := range snap.Recents {
+				if recent == (common.Address{}) {
+					delete(snap.Recents, key)
+				}
+			}
 			snap.Recents[epochKey] = common.Address{}
 			snap.Validators = newVals
 			validators := snap.validators()

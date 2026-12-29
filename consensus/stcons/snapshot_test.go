@@ -2,6 +2,8 @@ package stcons
 
 import (
 	"bytes"
+	"crypto/ecdsa"
+	"math"
 	"math/big"
 	"sort"
 	"testing"
@@ -9,7 +11,9 @@ import (
 	"github.com/stretchr/testify/assert"
 
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/common/lru"
 	"github.com/ethereum/go-ethereum/core/types"
+	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/ethereum/go-ethereum/params"
 )
 
@@ -157,6 +161,74 @@ func TestTwoValidatorRecentsPreservedOnSameSetSwitch(t *testing.T) {
 	if snap.SignRecently(a2) {
 		t.Fatal("a2 should not be marked recent")
 	}
+}
+
+// TestEpochMarkersDoNotAccumulate checks that a snapshot keeps the marker of the
+// current epoch only, and still tracks the recent signers.
+func TestEpochMarkersDoNotAccumulate(t *testing.T) {
+	const epoch = 10
+	config := params.StconsTestChainConfig
+	keys := make(map[common.Address]*ecdsa.PrivateKey)
+	var validators []common.Address
+	for i := 0; i < 3; i++ {
+		key, err := crypto.GenerateKey()
+		if err != nil {
+			t.Fatal(err)
+		}
+		addr := crypto.PubkeyToAddress(key.PublicKey)
+		keys[addr], validators = key, append(validators, addr)
+	}
+	sort.Sort(validatorsAscending(validators))
+
+	epochExtra := append(make([]byte, extraVanity), byte(len(validators)))
+	for _, v := range validators {
+		epochExtra = append(epochExtra, v[:]...)
+		epochExtra = append(epochExtra, make([]byte, types.BLSPublicKeyLength)...)
+	}
+	epochExtra = append(epochExtra, defaultTurnLength)
+
+	genesis := &types.Header{Number: big.NewInt(0), Difficulty: big.NewInt(1)}
+	sigCache := lru.NewCache[common.Hash, common.Address](inMemorySignatures)
+	snap := newSnapshot(config.Stcons, sigCache, 0, genesis.Hash(), validators, make([]types.BLSPublicKey, len(validators)), nil)
+	snap.EpochLength = epoch
+	// A stored snapshot may already carry markers of earlier epochs.
+	snap.Recents[math.MaxUint64] = common.Address{}
+
+	headers := []*types.Header{genesis}
+	for number := uint64(1); number <= 5*epoch+1; number++ {
+		extra := make([]byte, extraVanity)
+		if number%epoch == 0 {
+			extra = common.CopyBytes(epochExtra)
+		}
+		signer := snap.inturnValidator()
+		header := &types.Header{
+			ParentHash: headers[number-1].Hash(),
+			Number:     new(big.Int).SetUint64(number),
+			Coinbase:   signer,
+			Difficulty: diffInTurn,
+			Extra:      append(extra, make([]byte, extraSeal)...),
+		}
+		sig, err := crypto.Sign(types.SealHash(header, config.ChainID).Bytes(), keys[signer])
+		if err != nil {
+			t.Fatal(err)
+		}
+		copy(header.Extra[len(header.Extra)-extraSeal:], sig)
+
+		if snap, err = snap.apply([]*types.Header{header}, nil, headers, config); err != nil {
+			t.Fatalf("block %d: %v", number, err)
+		}
+		if !snap.SignRecently(signer) {
+			t.Fatalf("block %d: signer is not tracked as recent", number)
+		}
+		headers = append(headers, header)
+	}
+	var markers []uint64
+	for key, recent := range snap.Recents {
+		if recent == (common.Address{}) {
+			markers = append(markers, key)
+		}
+	}
+	assert.Equal(t, []uint64{math.MaxUint64 - 5}, markers)
 }
 
 func TestShouldEmitDowntimeSlash(t *testing.T) {
