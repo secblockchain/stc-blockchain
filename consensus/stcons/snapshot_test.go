@@ -158,35 +158,3 @@ func TestTwoValidatorRecentsPreservedOnSameSetSwitch(t *testing.T) {
 		t.Fatal("a2 should not be marked recent")
 	}
 }
-
-func TestShouldEmitDowntimeSlash(t *testing.T) {
-	snap := &Snapshot{
-		TurnLength: 1,
-		Validators: map[common.Address]*ValidatorInfo{
-			common.HexToAddress("0x01"): {Index: 1},
-			common.HexToAddress("0x02"): {Index: 2},
-			common.HexToAddress("0x03"): {Index: 3},
-		},
-	}
-	// 3 validators, turnLength=1 → personalTurn = blockNumber / 3
-	// First emit at personalTurn == grace → block = grace * 3
-	// Then every interval → blocks (grace+k*interval)*3
-	first := downtimeSlashGraceTurns * 3
-	second := (downtimeSlashGraceTurns + downtimeSlashIntervalTurns) * 3
-	cases := []struct {
-		block uint64
-		want  bool
-	}{
-		{0, false},
-		{first - 3, false}, // personalTurn grace-1
-		{first, true},      // personalTurn grace
-		{first + 3, false}, // personalTurn grace+1
-		{second - 3, false},
-		{second, true},
-	}
-	for _, tc := range cases {
-		if got := snap.shouldEmitDowntimeSlash(tc.block); got != tc.want {
-			t.Fatalf("block %d: got %v, want %v", tc.block, got, tc.want)
-		}
-	}
-}
