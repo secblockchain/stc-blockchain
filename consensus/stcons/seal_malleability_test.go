@@ -17,14 +17,14 @@ import (
 
 // newSealTestBlock returns a chain with testAddr as its only validator and a
 // sealed, not yet imported block 1.
-func newSealTestBlock(t *testing.T) (*core.BlockChain, *Stcons, *types.Block) {
+func newSealTestBlock(t *testing.T, config *params.ChainConfig) (*core.BlockChain, *Stcons, *types.Block) {
 	t.Helper()
 	extra := append(make([]byte, extraVanity), 1)
 	extra = append(extra, testAddr[:]...)
 	extra = append(extra, make([]byte, types.BLSPublicKeyLength)...)
 	extra = append(extra, 1) // turn length
 	gspec := &core.Genesis{
-		Config:    params.StconsTestChainConfig,
+		Config:    config,
 		Timestamp: 1_760_011_200, // noon UTC, so block 1 is not a breathe block
 		ExtraData: append(extra, make([]byte, extraSeal)...),
 		GasLimit:  40_000_000,
@@ -81,7 +81,13 @@ func newSealTestBlock(t *testing.T) (*core.BlockChain, *Stcons, *types.Block) {
 // A peer without the validator key must not be able to turn a sealed block into a
 // second valid one with a different hash, by changing the parts of the header that
 // the block hash covers but the seal does not.
+// Before the audit fix fork such headers stay valid, as on nodes without the fix.
 func TestSealedHeaderNotMalleable(t *testing.T) {
+	beforeFork := *params.StconsTestChainConfig
+	beforeFork.AuditFixBlock = big.NewInt(2)
+	atFork := *params.StconsTestChainConfig
+	atFork.AuditFixBlock = big.NewInt(1)
+
 	for _, tt := range []struct {
 		name  string
 		alter func(*types.Header)
@@ -99,7 +105,7 @@ func TestSealedHeaderNotMalleable(t *testing.T) {
 		}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			chain, engine, honest := newSealTestBlock(t)
+			chain, engine, honest := newSealTestBlock(t, &atFork)
 			altered := honest.Header()
 			tt.alter(altered)
 
@@ -128,6 +134,13 @@ func TestSealedHeaderNotMalleable(t *testing.T) {
 			}
 			if head := chain.CurrentBlock().Hash(); head != honest.Hash() {
 				t.Errorf("chain head: got %s, want the honest block %s", head, honest.Hash())
+			}
+
+			chain, engine, honest = newSealTestBlock(t, &beforeFork)
+			altered = honest.Header()
+			tt.alter(altered)
+			if err := engine.VerifyHeader(chain, altered); err != nil {
+				t.Errorf("altered header was rejected before the fork: %v", err)
 			}
 		})
 	}

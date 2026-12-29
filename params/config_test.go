@@ -110,6 +110,23 @@ func TestCheckCompatible(t *testing.T) {
 				RewindToTime: 9,
 			},
 		},
+		{
+			stored:    &ChainConfig{},
+			new:       &ChainConfig{AuditFixBlock: big.NewInt(10)},
+			headBlock: 9,
+			wantErr:   nil,
+		},
+		{
+			stored:    &ChainConfig{AuditFixBlock: big.NewInt(10)},
+			new:       &ChainConfig{AuditFixBlock: big.NewInt(20)},
+			headBlock: 15,
+			wantErr: &ConfigCompatError{
+				What:          "Audit fix fork block",
+				StoredBlock:   big.NewInt(10),
+				NewBlock:      big.NewInt(20),
+				RewindToBlock: 9,
+			},
+		},
 	}
 
 	for _, test := range tests {

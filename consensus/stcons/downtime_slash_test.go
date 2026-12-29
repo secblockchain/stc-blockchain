@@ -18,10 +18,14 @@ import (
 	"github.com/ethereum/go-ethereum/params"
 )
 
-// Every turn an offline validator misses must be reported to the slash contract,
-// which applies the thresholds. A validator that is out of turn only because it
+// From the audit fix fork on, every turn an offline validator misses must be
+// reported to the slash contract, which applies the thresholds. Before it nothing
+// is reported this early in the chain. A validator that is out of turn only because it
 // signed recently must not be reported.
 func TestDowntimeSlashOnEveryMissedTurn(t *testing.T) {
+	const forkBlock = 7
+	config := *params.StconsTestChainConfig
+	config.AuditFixBlock = big.NewInt(forkBlock)
 	var (
 		keys = make(map[common.Address]*ecdsa.PrivateKey)
 		vals []common.Address
@@ -45,7 +49,7 @@ func TestDowntimeSlashOnEveryMissedTurn(t *testing.T) {
 	}
 	extra = append(extra, 1) // turn length
 	gspec := &core.Genesis{
-		Config:    params.StconsTestChainConfig,
+		Config:    &config,
 		Timestamp: 1_760_011_200, // noon UTC, so no block is a breathe block
 		ExtraData: append(extra, make([]byte, extraSeal)...),
 		GasLimit:  40_000_000,
@@ -108,22 +112,26 @@ func TestDowntimeSlashOnEveryMissedTurn(t *testing.T) {
 		if _, err := chain.InsertChain(types.Blocks{block}); err != nil {
 			t.Fatalf("block %d: %v", n, err)
 		}
-		want, err := engine.slashABI.Pack("slash", offline)
+		slashData, err := engine.slashABI.Pack("slash", offline)
 		if err != nil {
 			t.Fatal(err)
 		}
 		slashes := 0
 		for _, tx := range block.Transactions() {
-			if *tx.To() != slashContract || !bytes.Equal(tx.Data()[:4], want[:4]) {
+			if *tx.To() != slashContract || !bytes.Equal(tx.Data()[:4], slashData[:4]) {
 				continue
 			}
 			slashes++
-			if !bytes.Equal(tx.Data(), want) {
+			if !bytes.Equal(tx.Data(), slashData) {
 				t.Errorf("block %d: slashed a validator that is online", n)
 			}
 		}
-		if missed := vals[n%3] == offline; missed && slashes != 1 || !missed && slashes != 0 {
-			t.Errorf("block %d: %d slashes, turn missed: %v", n, slashes, missed)
+		want := 0
+		if n >= forkBlock && vals[n%3] == offline {
+			want = 1
+		}
+		if slashes != want {
+			t.Errorf("block %d: got %d slashes, want %d", n, slashes, want)
 		}
 	}
 }

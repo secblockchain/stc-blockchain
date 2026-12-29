@@ -1,0 +1,49 @@
+# Audit fix hard fork
+
+Three fixes from the 2026 audit change consensus rules. They start together at
+block `auditFixBlock`. Before that block, and as long as the field is not set,
+the new release follows the old rules and can run next to nodes on the old
+release.
+
+| Audit finding | From `auditFixBlock` on |
+|---|---|
+| 5 | A block is valid only with a canonical (low-s) seal signature, and without `BlockAccessListHash` and `SlotNumber` before Amsterdam. A peer can no longer turn a sealed block into a second valid one. |
+| 7 | A genesis validator that the contracts jail or remove leaves the validator set. One that never registered in StakeHub stays in. |
+| 8 | Every turn a validator misses is reported to the slash contract, which applies its own thresholds. |
+
+The other audit fixes need no fork and work as soon as a node runs the new
+release.
+
+## Before the fork block
+
+- **Upgrade every node** (validators, RPC nodes and explorer nodes) to the new
+  release with the new genesis.json. A node without the fork in its chain config
+  computes different blocks after the fork and drops off the chain.
+- **Check that every validator is online and signing.** Slashing for downtime
+  becomes effective, so a validator that stays offline is penalized and jailed.
+- **Check the genesis validators.** One that StakeHub holds as jailed leaves the
+  set at the first daily validator update after the fork.
+
+## Schedule it
+
+Add one field to `config` in the network's current genesis.json and change
+nothing else:
+
+```json
+"auditFixBlock": 3000000
+```
+
+`3000000` is only an example. Blocks come every 3 seconds, so the fork block is
+about the current block + seconds until the fork / 3 (28,800 blocks a day). Run
+the fork on the testnet first.
+
+Publish the file and roll it out as in steps 2 and 3 of the
+[compliance hard fork](compliance-hard-fork.md#2-make-the-fork-genesis). The
+fork can be moved or cancelled the same way until its block is reached, and not
+after that.
+
+Check each node after the restart. It must print the fork block:
+
+```sh
+docker exec stc-node geth attach --exec 'admin.nodeInfo.protocols.eth.config.auditFixBlock' /tmp/geth.ipc
+```

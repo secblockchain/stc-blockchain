@@ -9,6 +9,7 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/core"
 	"github.com/ethereum/go-ethereum/core/types"
+	"github.com/ethereum/go-ethereum/params"
 )
 
 func TestValidatorHeap(t *testing.T) {
@@ -270,8 +271,9 @@ func TestBuiltinNetworkValidators(t *testing.T) {
 	}
 }
 
-// A genesis validator that the contracts removed or jailed must stay out of the
-// validator set, and one that never registered in StakeHub must stay in.
+// From the audit fix fork on, a genesis validator that the contracts removed or
+// jailed must stay out of the validator set, and one that never registered in
+// StakeHub must stay in. Before the fork all of them stay in.
 func TestRemovedGenesisValidatorStaysOut(t *testing.T) {
 	var (
 		jailed       = common.HexToAddress("0xaaa1")
@@ -280,8 +282,9 @@ func TestRemovedGenesisValidatorStaysOut(t *testing.T) {
 		outsider     = common.HexToAddress("0xbbb1")
 		unelected    = common.HexToAddress("0xaaa4")
 	)
+	before, fork := big.NewInt(99), big.NewInt(100)
 	newEngine := func(genesis ...common.Address) *Stcons {
-		p := &Stcons{genesisVals: genesis, genesisVoteKeys: make(map[common.Address]types.BLSPublicKey)}
+		p := &Stcons{chainConfig: &params.ChainConfig{AuditFixBlock: fork}, genesisVals: genesis, genesisVoteKeys: make(map[common.Address]types.BLSPublicKey)}
 		for i, g := range genesis {
 			p.genesisVoteKeys[g] = types.BLSPublicKey{byte(i + 1)}
 		}
@@ -291,9 +294,9 @@ func TestRemovedGenesisValidatorStaysOut(t *testing.T) {
 	item := func(addr common.Address, power int64) ValidatorItem {
 		return ValidatorItem{address: addr, votingPower: new(big.Int).Mul(big.NewInt(power), big.NewInt(1e10)), voteAddress: []byte{0xff}}
 	}
-	elect := func(p *Stcons, limit int64, items ...ValidatorItem) []common.Address {
+	elect := func(p *Stcons, number *big.Int, limit int64, items ...ValidatorItem) []common.Address {
 		addrs, powers, votes := getTopValidatorsByVotingPower(items, big.NewInt(limit))
-		addrs, powers, votes = mergeElectedWithGenesis(addrs, powers, votes, p.unregisteredGenesisValidators(items), p.genesisVoteKeys)
+		addrs, powers, votes = mergeElectedWithGenesis(addrs, powers, votes, p.genesisValidatorsToKeep(number, items), p.genesisVoteKeys)
 		if len(powers) != len(addrs) || len(votes) != len(addrs) {
 			t.Fatalf("lengths differ: %d validators, %d powers, %d votes", len(addrs), len(powers), len(votes))
 		}
@@ -302,40 +305,50 @@ func TestRemovedGenesisValidatorStaysOut(t *testing.T) {
 
 	t.Run("election", func(t *testing.T) {
 		p := newEngine(jailed, unregistered, elected, unelected)
-		got := elect(p, 2, item(jailed, 0), item(elected, 90), item(outsider, 100), item(unelected, 10))
+		got := elect(p, fork, 2, item(jailed, 0), item(elected, 90), item(outsider, 100), item(unelected, 10))
 		if want := []common.Address{unregistered, outsider, elected}; !slices.Equal(got, want) {
 			t.Errorf("got %v, want %v", got, want)
 		}
 	})
 	t.Run("election with nobody registered", func(t *testing.T) {
 		p := newEngine(jailed, unregistered)
-		if got := elect(p, 45); !slices.Equal(got, p.genesisVals) {
+		if got := elect(p, fork, 45); !slices.Equal(got, p.genesisVals) {
 			t.Errorf("got %v, want %v", got, p.genesisVals)
 		}
 	})
 	t.Run("election with everyone jailed", func(t *testing.T) {
 		// updateValidatorSet then leaves the contract's set as it is.
-		if got := elect(newEngine(jailed), 45, item(jailed, 0)); len(got) != 0 {
+		if got := elect(newEngine(jailed), fork, 45, item(jailed, 0)); len(got) != 0 {
 			t.Errorf("got %v, want none", got)
 		}
 	})
 	t.Run("epoch set", func(t *testing.T) {
 		p := newEngine(jailed, elected)
 		votes := map[common.Address]*types.BLSPublicKey{elected: {0xee}}
-		got, gotVotes := p.unionGenesisValidators([]common.Address{elected}, votes)
+		got, gotVotes := p.unionGenesisValidators(fork, []common.Address{elected}, votes)
 		if !slices.Equal(got, []common.Address{elected}) || len(gotVotes) != 1 || *gotVotes[elected] != *votes[elected] {
 			t.Errorf("got %v with votes %v, want only %v", got, gotVotes, elected)
 		}
 	})
 	t.Run("epoch set of an empty contract", func(t *testing.T) {
 		p := newEngine(elected, jailed)
-		got, votes := p.unionGenesisValidators(nil, nil)
+		got, votes := p.unionGenesisValidators(fork, nil, nil)
 		if !slices.Equal(got, p.genesisVals) || *votes[elected] != p.genesisVoteKeys[elected] || *votes[jailed] != p.genesisVoteKeys[jailed] {
 			t.Errorf("got %v with votes %v, want the genesis validators", got, votes)
 		}
 		got[0] = common.Address{}
 		if p.genesisVals[0] != elected {
 			t.Error("result shares memory with the cached genesis validators")
+		}
+	})
+	t.Run("before the fork", func(t *testing.T) {
+		p := newEngine(jailed, elected)
+		if got := elect(p, before, 2, item(jailed, 0), item(elected, 90), item(outsider, 100)); !slices.Equal(got, []common.Address{jailed, elected, outsider}) {
+			t.Errorf("election: got %v, want every genesis validator in the set", got)
+		}
+		got, votes := p.unionGenesisValidators(before, []common.Address{elected}, map[common.Address]*types.BLSPublicKey{elected: {0xee}})
+		if !slices.Equal(got, []common.Address{elected, jailed}) || *votes[jailed] != p.genesisVoteKeys[jailed] {
+			t.Errorf("epoch set: got %v, want every genesis validator in the set", got)
 		}
 	})
 }

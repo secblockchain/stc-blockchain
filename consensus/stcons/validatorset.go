@@ -91,29 +91,51 @@ func (p *Stcons) loadGenesisValidators() {
 	})
 }
 
-// unionGenesisValidators returns the validators of the contract, or the genesis
-// validators if the contract has none. A genesis validator missing from a
-// non-empty contract set was removed by the contract and must stay out.
-func (p *Stcons) unionGenesisValidators(valSet []common.Address, voteAddrMap map[common.Address]*types.BLSPublicKey) ([]common.Address, map[common.Address]*types.BLSPublicKey) {
-	if len(valSet) > 0 {
+// unionGenesisValidators returns contract validators union genesis validators.
+// Genesis addresses missing from the contract set are appended with their genesis BLS keys.
+// Since the audit fix fork this is done only if the contract has no validators: a genesis
+// validator missing from a non-empty set was removed by the contract and must stay out.
+func (p *Stcons) unionGenesisValidators(number *big.Int, valSet []common.Address, voteAddrMap map[common.Address]*types.BLSPublicKey) ([]common.Address, map[common.Address]*types.BLSPublicKey) {
+	if len(valSet) > 0 && p.chainConfig.IsAuditFix(number) {
 		return valSet, voteAddrMap
 	}
 	p.loadGenesisValidators()
-	valSet = append([]common.Address(nil), p.genesisVals...) // callers sort the result
-	voteAddrMap = make(map[common.Address]*types.BLSPublicKey, len(valSet))
-	for _, g := range valSet {
-		k := p.genesisVoteKeys[g]
-		voteAddrMap[g] = &k
+	if len(p.genesisVals) == 0 {
+		return valSet, voteAddrMap
+	}
+	if voteAddrMap == nil {
+		voteAddrMap = make(map[common.Address]*types.BLSPublicKey)
+	}
+	seen := make(map[common.Address]struct{}, len(valSet)+len(p.genesisVals))
+	for _, v := range valSet {
+		seen[v] = struct{}{}
+	}
+	for _, g := range p.genesisVals {
+		if _, ok := seen[g]; ok {
+			continue
+		}
+		valSet = append(valSet, g)
+		seen[g] = struct{}{}
+		if _, ok := voteAddrMap[g]; !ok {
+			k := new(types.BLSPublicKey)
+			*k = p.genesisVoteKeys[g]
+			voteAddrMap[g] = k
+		}
 	}
 	return valSet, voteAddrMap
 }
 
-// unregisteredGenesisValidators returns the genesis validators that never
-// registered in StakeHub. Election results say nothing about them, so they keep
-// their place in the set. A registered one is up to StakeHub, which reports
-// jailed validators with zero voting power.
-func (p *Stcons) unregisteredGenesisValidators(registered []ValidatorItem) []common.Address {
+// genesisValidatorsToKeep returns the genesis validators that block number must
+// keep in the set whatever the election result: all of them before the audit fix
+// fork, and since then only those that never registered in StakeHub. Election
+// results say nothing about them, so they keep their place in the set. A
+// registered one is up to StakeHub, which reports jailed validators with zero
+// voting power.
+func (p *Stcons) genesisValidatorsToKeep(number *big.Int, registered []ValidatorItem) []common.Address {
 	p.loadGenesisValidators()
+	if !p.chainConfig.IsAuditFix(number) {
+		return p.genesisVals
+	}
 	known := make(map[common.Address]struct{}, len(registered))
 	for _, item := range registered {
 		known[item.address] = struct{}{}
@@ -202,7 +224,7 @@ func (p *Stcons) updateValidatorSet(state vm.StateDB, header *types.Header, chai
 
 	eValidators, eVotingPowers, eVoteAddrs := getTopValidatorsByVotingPower(validatorItems, maxElectedValidators)
 
-	genesis := p.unregisteredGenesisValidators(validatorItems)
+	genesis := p.genesisValidatorsToKeep(header.Number, validatorItems)
 	eValidators, eVotingPowers, eVoteAddrs = mergeElectedWithGenesis(
 		eValidators, eVotingPowers, eVoteAddrs, genesis, p.genesisVoteKeys,
 	)

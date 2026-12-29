@@ -79,6 +79,12 @@ const (
 	// the epoch length, otherwise the walk ends inside an epoch and becomes slow again.
 	finalityRewardInterval = 10000
 
+	// Downtime slash throttling (per spoiled validator turn, not per block), before the audit fix fork.
+	// With turnLength=1 and V validators, wall time ≈ turns * V * blockPeriod.
+	// Grace avoids slash spam for brief disconnects; interval sparsifies ongoing downtime.
+	downtimeSlashGraceTurns    = uint64(2000) // miss this many of their turns before the first slash tx
+	downtimeSlashIntervalTurns = uint64(1000) // after grace, emit slash only every N of their turns
+
 	kAncestorGenerationDepth = 3
 )
 
@@ -622,19 +628,21 @@ func (p *Stcons) VerifyUnsealedHeader(chain consensus.ChainHeaderReader, header 
 	// The block hash covers these optional fields but the seal does not, so before
 	// Amsterdam they must be absent: otherwise any peer could set them on a sealed
 	// block and get a second valid block with a different hash.
-	if !chain.Config().IsAmsterdam(header.Number, header.Time) {
-		if header.BlockAccessListHash != nil {
-			return fmt.Errorf("invalid BlockAccessListHash, have %#x, expected nil", *header.BlockAccessListHash)
-		}
-		if header.SlotNumber != nil {
-			return fmt.Errorf("invalid SlotNumber, have %d, expected nil", *header.SlotNumber)
-		}
-	} else {
-		if header.BlockAccessListHash == nil {
-			return errors.New("header has nil BlockAccessListHash after Amsterdam")
-		}
-		if header.SlotNumber == nil {
-			return errors.New("header has nil SlotNumber after Amsterdam")
+	if chain.Config().IsAuditFix(header.Number) {
+		if !chain.Config().IsAmsterdam(header.Number, header.Time) {
+			if header.BlockAccessListHash != nil {
+				return fmt.Errorf("invalid BlockAccessListHash, have %#x, expected nil", *header.BlockAccessListHash)
+			}
+			if header.SlotNumber != nil {
+				return fmt.Errorf("invalid SlotNumber, have %d, expected nil", *header.SlotNumber)
+			}
+		} else {
+			if header.BlockAccessListHash == nil {
+				return errors.New("header has nil BlockAccessListHash after Amsterdam")
+			}
+			if header.SlotNumber == nil {
+				return errors.New("header has nil SlotNumber after Amsterdam")
+			}
 		}
 	}
 
@@ -913,7 +921,8 @@ func (p *Stcons) verifySeal(chain consensus.ChainHeaderReader, header *types.Hea
 	// Accept only the canonical (low-s) form of the signature. Anyone can compute the
 	// other form, which has the same signer but gives the block a different hash.
 	sig := header.Extra[len(header.Extra)-extraSeal:]
-	if !crypto.ValidateSignatureValues(sig[64], new(big.Int).SetBytes(sig[:32]), new(big.Int).SetBytes(sig[32:64]), true) {
+	if chain.Config().IsAuditFix(header.Number) &&
+		!crypto.ValidateSignatureValues(sig[64], new(big.Int).SetBytes(sig[:32]), new(big.Int).SetBytes(sig[32:64]), true) {
 		return errNonCanonicalSignature
 	}
 
@@ -1423,7 +1432,7 @@ func (p *Stcons) Finalize(chain consensus.ChainHeaderReader, header *types.Heade
 		spoiledVal := snap.inturnValidator()
 		signedRecently := snap.SignRecently(spoiledVal)
 
-		if !signedRecently {
+		if !signedRecently && (p.chainConfig.IsAuditFix(header.Number) || snap.shouldEmitDowntimeSlash(header.Number.Uint64())) {
 			log.Trace("slash validator", "block hash", header.Hash(), "address", spoiledVal)
 			err = p.slash(spoiledVal, state, header, cx, txs, receipts, systemTxs, usedGas, systemTxImporting, tracer)
 			if err != nil {
@@ -1513,7 +1522,7 @@ func (p *Stcons) finalizeAndAssemble(chain consensus.ChainHeaderReader, header *
 		}
 		spoiledVal := snap.inturnValidator()
 		signedRecently := snap.SignRecently(spoiledVal)
-		if !signedRecently {
+		if !signedRecently && (p.chainConfig.IsAuditFix(header.Number) || snap.shouldEmitDowntimeSlash(number)) {
 			err = p.slash(spoiledVal, state, header, cx, &body.Transactions, &receipts, nil, &header.GasUsed, mode, tracer)
 			if err != nil {
 				log.Error("slash validator failed", "block hash", header.Hash(), "address", spoiledVal)
@@ -1905,8 +1914,8 @@ func (p *Stcons) getCurrentValidators(blockHash common.Hash, blockNum *big.Int) 
 		voteAddrMap[valSet[i]] = &(voteAddrSet)[i]
 	}
 
-	// Fall back to the genesis validators if the contract has no validators.
-	valSet, voteAddrMap = p.unionGenesisValidators(valSet, voteAddrMap)
+	// The set is for the block after blockNum.
+	valSet, voteAddrMap = p.unionGenesisValidators(new(big.Int).Add(blockNum, common.Big1), valSet, voteAddrMap)
 	return valSet, voteAddrMap, nil
 }
 

@@ -334,6 +334,7 @@ var (
 		LorentzTime:         newUint64(0),
 		MaxwellTime:         newUint64(0),
 		FermiTime:           newUint64(0),
+		AuditFixBlock:       big.NewInt(0),
 
 		Stcons: &StconsConfig{},
 		BlobScheduleConfig: &BlobScheduleConfig{
@@ -695,6 +696,11 @@ type ChainConfig struct {
 	// ComplianceBlock activates the STC AML compliance hold (nil = no fork).
 	ComplianceBlock *big.Int `json:"complianceBlock,omitempty"`
 
+	// AuditFixBlock activates the consensus fixes of the 2026 audit (nil = no fork):
+	// one valid header per seal, removed genesis validators stay out of the
+	// validator set, and every missed turn is reported to the slash contract.
+	AuditFixBlock *big.Int `json:"auditFixBlock,omitempty"`
+
 	// Various consensus engines
 	Ethash             *EthashConfig       `json:"ethash,omitempty"`
 	Clique             *CliqueConfig       `json:"clique,omitempty"`
@@ -759,6 +765,9 @@ func (c *ChainConfig) Description() string {
 	}
 	if c.ComplianceBlock != nil {
 		banner += fmt.Sprintf("Compliance hold: #%v\n", c.ComplianceBlock)
+	}
+	if c.AuditFixBlock != nil {
+		banner += fmt.Sprintf("Audit fix: #%v\n", c.AuditFixBlock)
 	}
 
 	return banner
@@ -1386,6 +1395,11 @@ func (c *ChainConfig) IsCompliance(num *big.Int) bool {
 	return c.IsLondon(num) && isBlockForked(c.ComplianceBlock, num)
 }
 
+// IsAuditFix returns whether num is either equal to the audit fix fork block or greater.
+func (c *ChainConfig) IsAuditFix(num *big.Int) bool {
+	return isBlockForked(c.AuditFixBlock, num)
+}
+
 // IsBPO1 returns whether time is either equal to the BPO1 fork time or greater.
 func (c *ChainConfig) IsBPO1(num *big.Int, time uint64) bool {
 	return c.IsLondon(num) && isTimestampForked(c.BPO1Time, time)
@@ -1692,6 +1706,9 @@ func (c *ChainConfig) checkCompatible(newcfg *ChainConfig, headNumber *big.Int, 
 	}
 	if isForkBlockIncompatible(c.ComplianceBlock, newcfg.ComplianceBlock, headNumber) {
 		return newBlockCompatError("Compliance fork block", c.ComplianceBlock, newcfg.ComplianceBlock)
+	}
+	if isForkBlockIncompatible(c.AuditFixBlock, newcfg.AuditFixBlock, headNumber) {
+		return newBlockCompatError("Audit fix fork block", c.AuditFixBlock, newcfg.AuditFixBlock)
 	}
 	if isForkTimestampIncompatible(c.ShanghaiTime, newcfg.ShanghaiTime, headTimestamp) {
 		return newTimestampCompatError("Shanghai fork timestamp", c.ShanghaiTime, newcfg.ShanghaiTime)
