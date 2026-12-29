@@ -272,8 +272,9 @@ func (w *worker) handleBidBlockResult(block *types.Block, task *task) {
 	//   - Bloom         (post-execution logs bloom)
 	//   - GasUsed       (cumulative gas consumed)
 	//   - Tx precheck failures (nonce, balance, signature, intrinsic gas, ...)
-	//   - System tx value / params (e.g. claimed GasFee vs. actual user-tx fees)
+	//   - System tx value / params
 	//   - Blob sidecar checks (KZG proofs, blob hashes)
+	// The claimed GasFee is not part of the block, so it is checked separately below.
 	verifyStart := time.Now()
 	_, insertErr := w.chain.InsertChain(types.Blocks{block})
 	bidBlockVerifyTimer.UpdateSince(verifyStart)
@@ -291,6 +292,21 @@ func (w *worker) handleBidBlockResult(block *types.Block, task *task) {
 			"err", insertErr)
 		bidBlockVerifyFailedGauge.Inc(1)
 		w.revokeBidBlockBuilder(task.bidBlockInfo.builder, fmt.Sprintf("InsertChain err: %v", insertErr), hash, block.NumberU64())
+		return
+	}
+	// The builder won the auction with its declared GasFee: it must not exceed what
+	// the block really paid. The engine recorded that amount while importing.
+	if income, ok := w.engine.(*stcons.Stcons).BlockIncome(hash); !ok {
+		log.Warn("BidBlock income unknown, gasFee not verified", "number", block.Number(), "hash", hash)
+	} else if err := checkBidBlockGasFee(task.bidBlockInfo.gasFee, income); err != nil {
+		log.Error("[BID BLOCK GASFEE OVERCLAIMED]",
+			"number", block.Number(),
+			"hash", hash,
+			"bidHash", task.bidBlockInfo.bidHash,
+			"builder", task.bidBlockInfo.builder,
+			"declared", task.bidBlockInfo.gasFee,
+			"actual", income)
+		w.revokeBidBlockBuilder(task.bidBlockInfo.builder, err.Error(), hash, block.NumberU64())
 		return
 	}
 	// Check the post-import average gas price excluding system transactions; only future BidBlock permission is revoked.

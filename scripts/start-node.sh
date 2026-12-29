@@ -65,8 +65,9 @@ contains the keystore.
 
 Options:
   -h, --help                Show this help
-  --rpc                     Enable HTTP/WS JSON-RPC (default off; combinable with --validator)
-  --validator               Unlock the account in node-data and mine
+  --rpc                     Enable HTTP/WS JSON-RPC (default off; not allowed with --validator)
+  --validator               Unlock the account in node-data and mine. HTTP/WS stay off;
+                            use IPC, or run a separate --rpc node
   --datadir PATH            Same as the <node-data> argument
   --name NAME               Docker container name (default: ${CONTAINER_NAME})
   --image NAME[:TAG]        Docker image to use (default: ${IMAGE})
@@ -134,8 +135,6 @@ parse_args() {
         ;;
       --validator)
         MODE="validator"
-        HTTP_API="eth,net,web3,txpool,stcons,miner,admin,debug"
-        WS_API="eth,net,web3,txpool"
         ;;
       --datadir)
         [ $# -ge 2 ] || die "--datadir requires a path"
@@ -238,6 +237,14 @@ parse_args() {
     esac
     shift
   done
+}
+
+# A validator keeps its key unlocked, so anyone who can reach its HTTP/WS port can
+# spend its funds with eth_sendTransaction, whichever API namespaces are enabled.
+reject_validator_rpc() {
+  if [ "${MODE}" = "validator" ] && [ "${ENABLE_RPC}" -eq 1 ]; then
+    die "--validator and --rpc cannot be combined: anyone who can reach the RPC port could spend the validator's funds. Nothing was changed. If a node is already running this way, stop it with stop-node.sh, move its funds and rotate its key. Start the validator without --rpc (use IPC: docker exec -it ${CONTAINER_NAME} geth attach /tmp/geth.ipc) and serve RPC from a separate node."
+  fi
 }
 
 abspath() {
@@ -583,13 +590,14 @@ start_container() {
     )
   fi
 
+  # Do not add --allow-insecure-unlock: without it geth refuses to start if HTTP/WS
+  # is turned on some other way, such as through the extra geth flags.
   if [ "${MODE}" = "validator" ]; then
     geth_args+=(
       --mine
       --miner.etherbase "${UNLOCK}"
       --unlock "${UNLOCK}"
       --password "${GETH_DATADIR}/password.txt"
-      --allow-insecure-unlock
     )
   fi
 
@@ -633,6 +641,7 @@ EOF
 
 main() {
   parse_args "$@"
+  reject_validator_rpc
   resolve_paths
 
   mkdir -p "${DATADIR}"

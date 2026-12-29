@@ -756,6 +756,16 @@ func (b *bidSimulator) preSealVerifyBidBlock(decoded *buildertypes.DecodedBidBlo
 		return errors.New("empty gasFee")
 	}
 
+	// Reject a fee the txs cannot pay before it can win the auction. The exact
+	// amount is only known after execution, see handleBidBlockResult.
+	maxGasFee, err := maxBidBlockGasFee(b.chainConfig, header, decoded.Txs[:decoded.SystemTxStart])
+	if err != nil {
+		return err
+	}
+	if err := checkBidBlockGasFee(decoded.GasFee, maxGasFee); err != nil {
+		return err
+	}
+
 	// Only cheap sidecar checks run at admission; KZG is checked for the selected BidBlock.
 	if err := b.validateBidBlockBlobSidecars(decoded); err != nil {
 		return err
