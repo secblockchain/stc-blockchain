@@ -73,7 +73,9 @@ const (
 
 	collectAdditionalVotesRewardRatio = 100 // ratio of additional reward for collecting more votes than needed, the denominator is 100
 
-	// `finalityRewardInterval` should be smaller than `inMemorySnapshots`, otherwise, it will result in excessive computation.
+	// `finalityRewardInterval` exceeds `inMemorySnapshots`, so the reward walk must not
+	// request a snapshot per block, see `rewardSnapshots`. It should stay a multiple of
+	// the epoch length, otherwise the walk ends inside an epoch and becomes slow again.
 	finalityRewardInterval = 10000
 
 	// Downtime slash throttling (per spoiled validator turn, not per block).
@@ -1178,28 +1180,95 @@ func (p *Stcons) verifyTurnLength(chain consensus.ChainHeaderReader, header *typ
 	return errMismatchingEpochTurnLength
 }
 
-func (p *Stcons) distributeFinalityReward(chain consensus.ChainHeaderReader, state vm.StateDB, header *types.Header,
-	cx core.ChainContext, txs *[]*types.Transaction, receipts *[]*types.Receipt, systemTxs *[]*types.Transaction,
-	usedGas *uint64, mode systemTxMode, tracer *tracing.Hooks) error {
+// rewardSnapshots provides snapshots for the finality reward walk. Only Validators
+// may be used from them: a snapshot of another block with the same set is returned
+// where possible, as building one for every block is far too slow.
+//
+// The set changes at most once per epoch, at the block that is minerHistoryCheckLen
+// of the previous set after the epoch start (see Snapshot.apply).
+type rewardSnapshots struct {
+	p           *Stcons
+	chain       consensus.ChainHeaderReader
+	epochLength uint64
+	epochs      map[uint64]*rewardEpoch // by number of the epoch start block
+}
+
+type rewardEpoch struct {
+	before   *Snapshot // last snapshot of the previous epoch, valid until switchAt
+	after    *Snapshot // any snapshot of this epoch from switchAt on
+	switchAt uint64    // block that activates this epoch's validator set
+}
+
+// addEpoch registers the epoch that begins at the given header.
+func (r *rewardSnapshots) addEpoch(start *types.Header) error {
+	number := start.Number.Uint64()
+	before, err := r.p.snapshot(r.chain, number-1, start.ParentHash, nil)
+	if err != nil {
+		return err
+	}
+	r.epochs[number] = &rewardEpoch{before: before, switchAt: number + before.minerHistoryCheckLen()}
+	return nil
+}
+
+func (r *rewardSnapshots) get(number uint64, hash common.Hash) (*Snapshot, error) {
+	epoch := r.epochs[number-number%r.epochLength]
+	if epoch == nil {
+		// The few blocks before the first epoch start of the walk.
+		return r.p.snapshot(r.chain, number, hash, nil)
+	}
+	if number < epoch.switchAt {
+		return epoch.before, nil
+	}
+	if epoch.after == nil {
+		snap, err := r.p.snapshot(r.chain, number, hash, nil)
+		if err != nil {
+			return nil, err
+		}
+		epoch.after = snap
+	}
+	return epoch.after, nil
+}
+
+// finalityRewardWeights sums up the voting weights of the interval blocks before header.
+func (p *Stcons) finalityRewardWeights(chain consensus.ChainHeaderReader, header *types.Header, interval uint64) (map[common.Address]uint64, error) {
 	currentHeight := header.Number.Uint64()
-	if currentHeight%finalityRewardInterval != 0 {
-		return nil
+	// The epoch length is the same for all blocks.
+	epochLength, err := p.epochLength(chain, header, nil)
+	if err != nil {
+		return nil, err
+	}
+	snaps := &rewardSnapshots{
+		p:           p,
+		chain:       chain,
+		epochLength: epochLength,
+		// The genesis epoch switches to the set it started with.
+		epochs: map[uint64]*rewardEpoch{0: {}},
 	}
 
-	head := header
-	accumulatedWeights := make(map[common.Address]uint64)
-	for height := currentHeight - 1; height+finalityRewardInterval >= currentHeight && height >= 1; height-- {
+	// Collect the headers first: the set of an epoch depends on its start block,
+	// which the backward walk reaches last.
+	var (
+		head  = header
+		heads = make([]*types.Header, 0, interval)
+	)
+	for height := currentHeight - 1; height+interval >= currentHeight && height >= 1; height-- {
 		head = chain.GetHeaderByHash(head.ParentHash)
 		if head == nil {
-			return fmt.Errorf("header is nil at height %d", height)
+			return nil, fmt.Errorf("header is nil at height %d", height)
 		}
-		epochLength, err := p.epochLength(chain, head, nil)
-		if err != nil {
-			return err
+		heads = append(heads, head)
+		if height%epochLength == 0 {
+			if err := snaps.addEpoch(head); err != nil {
+				return nil, err
+			}
 		}
+	}
+
+	accumulatedWeights := make(map[common.Address]uint64)
+	for _, head := range heads {
 		voteAttestation, err := getVoteAttestationFromHeader(head, chain.Config(), epochLength)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		if voteAttestation == nil {
 			continue
@@ -1210,9 +1279,9 @@ func (p *Stcons) distributeFinalityReward(chain consensus.ChainHeaderReader, sta
 			continue
 		}
 
-		snap, err := p.snapshot(chain, justifiedBlock.Number.Uint64()-1, justifiedBlock.ParentHash, nil)
+		snap, err := snaps.get(justifiedBlock.Number.Uint64()-1, justifiedBlock.ParentHash)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		validators := snap.validators()
 		validatorsBitSet := bitset.From([]uint64{uint64(voteAttestation.VoteAddressSet)})
@@ -1231,6 +1300,21 @@ func (p *Stcons) distributeFinalityReward(chain consensus.ChainHeaderReader, sta
 		if validVoteCount > quorum {
 			accumulatedWeights[head.Coinbase] += uint64((validVoteCount - quorum) * collectAdditionalVotesRewardRatio / 100)
 		}
+	}
+	return accumulatedWeights, nil
+}
+
+func (p *Stcons) distributeFinalityReward(chain consensus.ChainHeaderReader, state vm.StateDB, header *types.Header,
+	cx core.ChainContext, txs *[]*types.Transaction, receipts *[]*types.Receipt, systemTxs *[]*types.Transaction,
+	usedGas *uint64, mode systemTxMode, tracer *tracing.Hooks) error {
+	currentHeight := header.Number.Uint64()
+	if currentHeight%finalityRewardInterval != 0 {
+		return nil
+	}
+
+	accumulatedWeights, err := p.finalityRewardWeights(chain, header, finalityRewardInterval)
+	if err != nil {
+		return err
 	}
 
 	validators := make([]common.Address, 0, len(accumulatedWeights))
