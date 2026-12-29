@@ -2410,13 +2410,13 @@ func SetEthConfig(ctx *cli.Context, stack *node.Node, cfg *ethconfig.Config) {
 	}
 	// Override any default configs for hard coded networks.
 	switch {
-	case ctx.Bool(STCMainnetFlag.Name) || cfg.NetworkId == 19518:
+	case ctx.Bool(STCMainnetFlag.Name):
 		if !ctx.IsSet(NetworkIdFlag.Name) {
 			cfg.NetworkId = 19518
 		}
 		cfg.Genesis = core.DefaultSTCGenesisBlock()
 		SetDNSDiscoveryDefaults(cfg, params.STCGenesisHash)
-	case ctx.Bool(TestnetFlag.Name) || cfg.NetworkId == 19517:
+	case ctx.Bool(TestnetFlag.Name):
 		if !ctx.IsSet(NetworkIdFlag.Name) {
 			cfg.NetworkId = 19517
 		}
