@@ -13,9 +13,9 @@ deleted. Until the fork block the new release behaves like the old one.
 
 ## Networks
 
-Both public networks run from their own genesis file, not from a network built
-into the binary, so the fork is scheduled in genesis.json and applied with
-`geth init`. No new release is needed per network.
+The fork is scheduled in the network's genesis.json and applied with `geth init`.
+No new release is needed per network. `--mainnet` and `--testnet` use the genesis
+built into the binary, but keep the forks that `geth init` stored in the datadir.
 
 | Network | Chain ID | Genesis hash | Public RPC |
 |---|---|---|---|

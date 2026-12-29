@@ -351,3 +351,59 @@ func TestBinaryGenesisCommit(t *testing.T) {
 		t.Fatal("could not find node")
 	}
 }
+
+// The built-in STC networks must be the live ones.
+func TestSTCGenesisHashes(t *testing.T) {
+	for _, tt := range []struct {
+		genesis *Genesis
+		want    common.Hash
+	}{
+		{DefaultSTCGenesisBlock(), params.STCGenesisHash},
+		{DefaultStcTestnetGenesisBlock(), params.StcTestnetGenesisHash},
+	} {
+		if got := tt.genesis.ToBlock().Hash(); got != tt.want {
+			t.Errorf("chain %v: got genesis hash %s, want %s", tt.genesis.Config.ChainID, got, tt.want)
+		}
+		if err := tt.genesis.Config.CheckConfigForkOrder(); err != nil {
+			t.Errorf("chain %v: %v", tt.genesis.Config.ChainID, err)
+		}
+	}
+}
+
+// Forks of the STC networks are scheduled with geth init and a genesis file.
+// Neither starting without a genesis nor with the built-in one may undo that.
+func TestSTCBuiltinGenesisKeepsScheduledFork(t *testing.T) {
+	db := rawdb.NewMemoryDatabase()
+	setup := func(genesis *Genesis) *params.ChainConfig {
+		t.Helper()
+		config, hash, compatErr, err := SetupGenesisBlock(db, triedb.NewDatabase(db, newDbConfig(rawdb.PathScheme)), genesis)
+		if err != nil || compatErr != nil {
+			t.Fatal(err, compatErr)
+		}
+		if hash != params.STCGenesisHash {
+			t.Fatalf("got genesis hash %s, want %s", hash, params.STCGenesisHash)
+		}
+		if stored := rawdb.ReadChainConfig(db, hash); !reflect.DeepEqual(stored, config) {
+			t.Fatalf("stored config %v differs from the one in use %v", stored, config)
+		}
+		return config
+	}
+	if config := setup(DefaultSTCGenesisBlock()); config.ComplianceBlock != nil {
+		t.Fatal("fork is scheduled already")
+	}
+	// geth init with a genesis file that schedules the fork.
+	file, config := DefaultSTCGenesisBlock(), *params.STCChainConfig
+	config.ComplianceBlock = big.NewInt(1000)
+	config.Compliance = params.StcTestnetConfig.Compliance
+	file.Config = &config
+	setup(file)
+
+	for name, genesis := range map[string]*Genesis{"none": nil, "built-in": DefaultSTCGenesisBlock()} {
+		if config := setup(genesis); config.ComplianceBlock == nil || config.ComplianceBlock.Uint64() != 1000 {
+			t.Errorf("genesis %s: scheduled fork was dropped", name)
+		}
+		if config, _, err := LoadChainConfig(db, genesis); err != nil || config.ComplianceBlock == nil {
+			t.Errorf("genesis %s: loaded config has no fork, err %v", name, err)
+		}
+	}
+}

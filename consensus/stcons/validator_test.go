@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/core"
 	"github.com/ethereum/go-ethereum/core/types"
 )
 
@@ -245,4 +246,25 @@ func TestMergeElectedWithGenesis(t *testing.T) {
 			t.Fatalf("elected set should be unchanged")
 		}
 	})
+}
+
+// The validators of the built-in networks must be readable, or block 1 cannot
+// be produced.
+func TestBuiltinNetworkValidators(t *testing.T) {
+	for _, tt := range []struct {
+		genesis *core.Genesis
+		count   int
+	}{
+		{core.DefaultSTCGenesisBlock(), 5},
+		{core.DefaultStcTestnetGenesisBlock(), 1},
+	} {
+		header := tt.genesis.ToBlock().Header()
+		vals, _, err := parseValidators(header, tt.genesis.Config, defaultEpochLength)
+		if err != nil || len(vals) != tt.count {
+			t.Errorf("chain %v: got %d validators, want %d, err %v", tt.genesis.Config.ChainID, len(vals), tt.count, err)
+		}
+		if turn, err := parseTurnLength(header, tt.genesis.Config, defaultEpochLength); err != nil || turn == nil || *turn != 1 {
+			t.Errorf("chain %v: got turn length %v, want 1, err %v", tt.genesis.Config.ChainID, turn, err)
+		}
+	}
 }

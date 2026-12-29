@@ -30,8 +30,8 @@ import (
 var (
 	MainnetGenesisHash = common.HexToHash("0xd4e56740f876aef8c010b86a40d5f56745a118d0906a34e69aec8c0db1cb8fa3")
 
-	STCGenesisHash        = common.HexToHash("0x696c38127b43b4eca5d8ed66c0c405156fc17820e3da8a8901e9f80c96783a20")
-	StcTestnetGenesisHash = common.HexToHash("0x5ac8004ac75925fab0aa288cd648302d9c3621acee6a0a494dd08fdfbee21418")
+	STCGenesisHash        = common.HexToHash("0xe329aeaf190bf21b60365ad759f93963ae2766134373572a8ef02308a916f852")
+	StcTestnetGenesisHash = common.HexToHash("0xaae037e4e3838af4034c9ea48af0e0e2997be751bf06d9aac11122b882ec8645")
 )
 
 func newUint64(val uint64) *uint64 { return &val }
@@ -210,6 +210,8 @@ var (
 		},
 	}
 
+	// STCChainConfig contains the chain parameters of the STC main network. Forks
+	// are scheduled in the operator's genesis.json, not here.
 	STCChainConfig = &ChainConfig{
 		ChainID:             big.NewInt(19518),
 		HomesteadBlock:      big.NewInt(0),
@@ -223,44 +225,30 @@ var (
 		MuirGlacierBlock:    big.NewInt(0),
 		RamanujanBlock:      big.NewInt(0),
 		NielsBlock:          big.NewInt(0),
-		MirrorSyncBlock:     big.NewInt(5184000),
-		BrunoBlock:          big.NewInt(13082000),
-		EulerBlock:          big.NewInt(18907621),
-		NanoBlock:           big.NewInt(21962149),
-		MoranBlock:          big.NewInt(22107423),
-		GibbsBlock:          big.NewInt(23846001),
-		PlanckBlock:         big.NewInt(27281024),
-		LubanBlock:          big.NewInt(29020050),
-		PlatoBlock:          big.NewInt(30720096),
-		BerlinBlock:         big.NewInt(31302048),
-		LondonBlock:         big.NewInt(31302048),
-		HertzBlock:          big.NewInt(31302048),
-		HertzfixBlock:       big.NewInt(34140700),
-		ShanghaiTime:        newUint64(1705996800), // 2024-01-23 08:00:00 AM UTC
-		KeplerTime:          newUint64(1705996800), // 2024-01-23 08:00:00 AM UTC
-		FeynmanTime:         newUint64(1713419340), // 2024-04-18 05:49:00 AM UTC
-		FeynmanFixTime:      newUint64(1713419340), // 2024-04-18 05:49:00 AM UTC
-		CancunTime:          newUint64(1718863500), // 2024-06-20 06:05:00 AM UTC
-		HaberTime:           newUint64(1718863500), // 2024-06-20 06:05:00 AM UTC
-		HaberFixTime:        newUint64(1727316120), // 2024-09-26 02:02:00 AM UTC
-		BohrTime:            newUint64(1727317200), // 2024-09-26 02:20:00 AM UTC
-		PascalTime:          newUint64(1742436600), // 2025-03-20 02:10:00 AM UTC
-		PragueTime:          newUint64(1742436600), // 2025-03-20 02:10:00 AM UTC
-		LorentzTime:         newUint64(1745903100), // 2025-04-29 05:05:00 AM UTC
-		MaxwellTime:         newUint64(1751250600), // 2025-06-30 02:30:00 AM UTC
-		FermiTime:           newUint64(1768357800), // 2026-01-14 02:30:00 AM UTC
-		OsakaTime:           newUint64(1777343400), // 2026-04-28 02:30:00 AM UTC
-		MendelTime:          newUint64(1777343400), // 2026-04-28 02:30:00 AM UTC
-		PasteurTime:         newUint64(1787625000), // 2026-08-25 02:30:00 AM UTC
-		BPO1Time:            nil,                   // will be skipped in STC
-		BPO2Time:            nil,                   // will be skipped in STC
-		AmsterdamTime:       nil,
+		MirrorSyncBlock:     big.NewInt(0),
+		BrunoBlock:          big.NewInt(0),
+		EulerBlock:          big.NewInt(0),
+		GibbsBlock:          big.NewInt(0),
+		PlanckBlock:         big.NewInt(0),
+		LubanBlock:          big.NewInt(0),
+		PlatoBlock:          big.NewInt(0),
+		BerlinBlock:         big.NewInt(0),
+		LondonBlock:         big.NewInt(0),
+		HertzBlock:          big.NewInt(0),
+		HertzfixBlock:       big.NewInt(0),
+		ShanghaiTime:        newUint64(0),
+		KeplerTime:          newUint64(0),
+		FeynmanTime:         newUint64(0),
+		FeynmanFixTime:      newUint64(0),
+		CancunTime:          newUint64(0),
+		HaberTime:           newUint64(0),
+		HaberFixTime:        newUint64(0),
+		BohrTime:            newUint64(0),
 
-		Stcons: &StconsConfig{},
+		Stcons: &StconsConfig{Period: 3},
 		BlobScheduleConfig: &BlobScheduleConfig{
 			Cancun: DefaultCancunBlobConfig,
 			Prague: DefaultPragueBlobConfigSTC,
-			Osaka:  DefaultOsakaBlobConfigSTC,
 		},
 	}
 
@@ -276,46 +264,34 @@ var (
 		PetersburgBlock:     big.NewInt(0),
 		IstanbulBlock:       big.NewInt(0),
 		MuirGlacierBlock:    big.NewInt(0),
-		RamanujanBlock:      big.NewInt(1010000),
-		NielsBlock:          big.NewInt(1014369),
-		MirrorSyncBlock:     big.NewInt(5582500),
-		BrunoBlock:          big.NewInt(13837000),
-		EulerBlock:          big.NewInt(19203503),
-		GibbsBlock:          big.NewInt(22800220),
-		NanoBlock:           big.NewInt(23482428),
-		MoranBlock:          big.NewInt(23603940),
-		PlanckBlock:         big.NewInt(28196022),
-		LubanBlock:          big.NewInt(29295050),
-		PlatoBlock:          big.NewInt(29861024),
-		BerlinBlock:         big.NewInt(31103030),
-		LondonBlock:         big.NewInt(31103030),
-		HertzBlock:          big.NewInt(31103030),
-		HertzfixBlock:       big.NewInt(35682300),
-		ShanghaiTime:        newUint64(1702972800), // 2023-12-19 8:00:00 AM UTC
-		KeplerTime:          newUint64(1702972800),
-		FeynmanTime:         newUint64(1710136800), // 2024-03-11 6:00:00 AM UTC
-		FeynmanFixTime:      newUint64(1711342800), // 2024-03-25 5:00:00 AM UTC
-		CancunTime:          newUint64(1713330442), // 2024-04-17 05:07:22 AM UTC
-		HaberTime:           newUint64(1716962820), // 2024-05-29 06:07:00 AM UTC
-		HaberFixTime:        newUint64(1719986788), // 2024-07-03 06:06:28 AM UTC
-		BohrTime:            newUint64(1724116996), // 2024-08-20 01:23:16 AM UTC
-		PascalTime:          newUint64(1740452880), // 2025-02-25 03:08:00 AM UTC
-		PragueTime:          newUint64(1740452880), // 2025-02-25 03:08:00 AM UTC
-		LorentzTime:         newUint64(1744097580), // 2025-04-08 07:33:00 AM UTC
-		MaxwellTime:         newUint64(1748243100), // 2025-05-26 07:05:00 AM UTC
-		FermiTime:           newUint64(1762741500), // 2025-11-10 02:25:00 AM UTC
-		OsakaTime:           newUint64(1774319400), // 2026-03-24 02:30:00 AM UTC
-		MendelTime:          newUint64(1774319400), // 2026-03-24 02:30:00 AM UTC
-		PasteurTime:         newUint64(1784601000), // 2026-07-21 02:30:00 AM UTC
-		BPO1Time:            nil,                   // will be skipped in STC
-		BPO2Time:            nil,                   // will be skipped in STC
-		AmsterdamTime:       nil,
+		RamanujanBlock:      big.NewInt(0),
+		NielsBlock:          big.NewInt(0),
+		MirrorSyncBlock:     big.NewInt(0),
+		BrunoBlock:          big.NewInt(0),
+		EulerBlock:          big.NewInt(0),
+		GibbsBlock:          big.NewInt(0),
+		PlanckBlock:         big.NewInt(0),
+		LubanBlock:          big.NewInt(0),
+		PlatoBlock:          big.NewInt(0),
+		BerlinBlock:         big.NewInt(0),
+		LondonBlock:         big.NewInt(0),
+		HertzBlock:          big.NewInt(0),
+		HertzfixBlock:       big.NewInt(0),
+		ShanghaiTime:        newUint64(0),
+		KeplerTime:          newUint64(0),
+		FeynmanTime:         newUint64(0),
+		FeynmanFixTime:      newUint64(0),
+		CancunTime:          newUint64(0),
+		HaberTime:           newUint64(0),
+		HaberFixTime:        newUint64(0),
+		BohrTime:            newUint64(0),
+		ComplianceBlock:     big.NewInt(2681250),
+		Compliance:          stcTestnetCompliance,
 
-		Stcons: &StconsConfig{},
+		Stcons: &StconsConfig{Period: 3},
 		BlobScheduleConfig: &BlobScheduleConfig{
 			Cancun: DefaultCancunBlobConfig,
 			Prague: DefaultPragueBlobConfigSTC,
-			Osaka:  DefaultOsakaBlobConfigSTC,
 		},
 	}
 
@@ -550,14 +526,13 @@ var (
 	TestRules = TestChainConfig.Rules(new(big.Int), false, 0)
 )
 
+// GetBuiltInChainConfig returns the chain config that always replaces the one in
+// the genesis file or the database. The STC networks have none, because their
+// forks are scheduled in the genesis file.
 func GetBuiltInChainConfig(ghash common.Hash) *ChainConfig {
 	switch ghash {
 	case MainnetGenesisHash:
 		return MainnetChainConfig
-	case STCGenesisHash:
-		return STCChainConfig
-	case StcTestnetGenesisHash:
-		return StcTestnetConfig
 	default:
 		return nil
 	}
