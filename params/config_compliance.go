@@ -48,6 +48,16 @@ type ComplianceConfig struct {
 	MaxSettlePerBlock  uint64                `json:"maxSettlePerBlock,omitempty"`
 }
 
+// stcTestnetCompliance is the compliance fork the STC test network runs with.
+var stcTestnetCompliance = &ComplianceConfig{
+	Officers:           []common.Address{common.HexToAddress("0xcBF6302d3e1EaC877eedd76030FABdCb4926A43d")},
+	Quorum:             1,
+	Oracle:             common.HexToAddress("0xcBF6302d3e1EaC877eedd76030FABdCb4926A43d"),
+	InitialPriceUsdE18: (*math.HexOrDecimal256)(big.NewInt(58515235414024580)),
+	HoldTimeoutBlocks:  1200,
+	MaxSettlePerBlock:  50,
+}
+
 // checkCompliance rejects a compliance fork whose initial parameters would
 // install a contract nobody can govern: no officers, or a quorum of zero, which
 // lets any caller pass the quorum check with no signatures. The rules match

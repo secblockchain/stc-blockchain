@@ -191,10 +191,14 @@ func TestValidateBlobTx_STCOnlyV0PostOsaka(t *testing.T) {
 	key, _ := crypto.GenerateKey()
 	v0 := validBlobSidecar(1)
 
-	for _, config := range []*params.ChainConfig{params.STCChainConfig, params.StcTestnetConfig} {
-		if config.Stcons == nil || config.OsakaTime == nil {
-			t.Fatal("config must have Stcons and OsakaTime set")
+	for _, network := range []*params.ChainConfig{params.STCChainConfig, params.StcTestnetConfig} {
+		if network.Stcons == nil {
+			t.Fatal("config must have Stcons set")
 		}
+		// Osaka is not scheduled on the STC networks yet.
+		cpy, forkTime := *network, uint64(1_800_000_000)
+		config := &cpy
+		config.PragueTime, config.OsakaTime = &forkTime, &forkTime
 		head := &types.Header{
 			Number: big.NewInt(60_000_000),
 			Time:   *config.OsakaTime + 1, // Osaka active
