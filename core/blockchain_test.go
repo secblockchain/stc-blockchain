@@ -3252,6 +3252,14 @@ func preShanghaiConfig() *params.ChainConfig {
 	config.FeynmanTime = nil
 	config.FeynmanFixTime = nil
 	config.CancunTime = nil
+	config.HaberTime = nil
+	config.HaberFixTime = nil
+	config.BohrTime = nil
+	config.PascalTime = nil
+	config.PragueTime = nil
+	config.LorentzTime = nil
+	config.MaxwellTime = nil
+	config.FermiTime = nil
 	return &config
 }
 

@@ -4338,8 +4338,8 @@ func TestEIP7910Config(t *testing.T) {
 			},
 		}
 	)
-	gspec := core.DefaultSTCGenesisBlock()
-	gspec.Config = config
+	// Use a fixed genesis, so the expected fork IDs do not depend on the STC networks.
+	gspec := &core.Genesis{Config: config}
 
 	var testSuite = []struct {
 		time uint64

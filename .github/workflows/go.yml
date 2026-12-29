@@ -1,23 +1,23 @@
-name: i386 linux tests
+name: Go tests
 
 on:
   push:
-    branches: [ master ]
+    branches: [develop]
   pull_request:
-    branches: [ master ]
+    branches: [develop, main]
   workflow_dispatch:
 
 jobs:
-  build:
-    runs-on: self-hosted
+  test:
+    runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v2
+      - name: Checkout
+        uses: actions/checkout@v4
+
       - name: Set up Go
-        uses: actions/setup-go@v2
+        uses: actions/setup-go@v5
         with:
-          go-version: 1.21.4
+          go-version-file: go.mod
+
       - name: Run tests
         run: go test -short ./...
-        env:
-          GOOS: linux
-          GOARCH: 386

@@ -118,6 +118,15 @@ func testChainSyncWithBlobs(t *testing.T, mode downloader.SyncMode, preCancunBlk
 	config := *params.StconsTestChainConfig
 	cancunTime := (preCancunBlks + 1) * 10
 	config.CancunTime = &cancunTime
+	// The later forks can not be active before Cancun.
+	config.HaberTime = nil
+	config.HaberFixTime = nil
+	config.BohrTime = nil
+	config.PascalTime = nil
+	config.PragueTime = nil
+	config.LorentzTime = nil
+	config.MaxwellTime = nil
+	config.FermiTime = nil
 
 	// Create an empty handler
 	empty := newTestStconsHandlerAfterCancun(t, &config, mode, 0, 0)
