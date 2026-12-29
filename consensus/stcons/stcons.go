@@ -52,6 +52,7 @@ import (
 const (
 	inMemorySnapshots  = 1280  // Number of recent snapshots to keep in memory; a buffer exceeding the EpochLength
 	inMemorySignatures = 4096  // Number of recent block signatures to keep in memory
+	inMemoryIncomes    = 128   // Number of recent block incomes to keep in memory
 	inMemoryHeaders    = 86400 // Number of recent headers to keep in memory for double sign detection,
 
 	checkpointInterval = 1024 // Number of blocks after which to save the snapshot to the database
@@ -73,14 +74,10 @@ const (
 
 	collectAdditionalVotesRewardRatio = 100 // ratio of additional reward for collecting more votes than needed, the denominator is 100
 
-	// `finalityRewardInterval` should be smaller than `inMemorySnapshots`, otherwise, it will result in excessive computation.
+	// `finalityRewardInterval` exceeds `inMemorySnapshots`, so the reward walk must not
+	// request a snapshot per block, see `rewardSnapshots`. It should stay a multiple of
+	// the epoch length, otherwise the walk ends inside an epoch and becomes slow again.
 	finalityRewardInterval = 10000
-
-	// Downtime slash throttling (per spoiled validator turn, not per block).
-	// With turnLength=1 and V validators, wall time ≈ turns * V * blockPeriod.
-	// Grace avoids slash spam for brief disconnects; interval sparsifies ongoing downtime.
-	downtimeSlashGraceTurns    = uint64(2000) // miss this many of their turns before the first slash tx
-	downtimeSlashIntervalTurns = uint64(1000) // after grace, emit slash only every N of their turns
 
 	kAncestorGenerationDepth = 3
 )
@@ -124,6 +121,9 @@ var (
 	// errMissingSignature is returned if a block's extra-data section doesn't seem
 	// to contain a 65 byte secp256k1 signature.
 	errMissingSignature = errors.New("extra-data 65 byte signature suffix missing")
+
+	// errNonCanonicalSignature is returned if the seal is not a canonical low-s signature.
+	errNonCanonicalSignature = errors.New("extra-data signature is not canonical")
 
 	// errExtraValidators is returned if non-sprint-end block contain validator data in
 	// their extra-data fields.
@@ -238,6 +238,7 @@ type Stcons struct {
 	recentHeaders *lru.Cache[string, common.Hash]
 	// Recent headers to check for double signing: key includes block number and miner. value is the block header
 	// If same key's value already exists for different block header roots then double sign is detected
+	recentIncomes *lru.Cache[common.Hash, *uint256.Int] // Income distributed by recently finalized blocks
 
 	signer types.Signer
 
@@ -299,6 +300,7 @@ func New(
 		recentSnaps:     lru.NewCache[common.Hash, *Snapshot](inMemorySnapshots),
 		recentHeaders:   lru.NewCache[string, common.Hash](inMemoryHeaders),
 		signatures:      lru.NewCache[common.Hash, common.Address](inMemorySignatures),
+		recentIncomes:   lru.NewCache[common.Hash, *uint256.Int](inMemoryIncomes),
 		validatorSetABI: vABI,
 		slashABI:        sABI,
 		stakeHubABI:     stABI,
@@ -617,6 +619,25 @@ func (p *Stcons) VerifyUnsealedHeader(chain consensus.ChainHeaderReader, header 
 		}
 	}
 
+	// The block hash covers these optional fields but the seal does not, so before
+	// Amsterdam they must be absent: otherwise any peer could set them on a sealed
+	// block and get a second valid block with a different hash.
+	if !chain.Config().IsAmsterdam(header.Number, header.Time) {
+		if header.BlockAccessListHash != nil {
+			return fmt.Errorf("invalid BlockAccessListHash, have %#x, expected nil", *header.BlockAccessListHash)
+		}
+		if header.SlotNumber != nil {
+			return fmt.Errorf("invalid SlotNumber, have %d, expected nil", *header.SlotNumber)
+		}
+	} else {
+		if header.BlockAccessListHash == nil {
+			return errors.New("header has nil BlockAccessListHash after Amsterdam")
+		}
+		if header.SlotNumber == nil {
+			return errors.New("header has nil SlotNumber after Amsterdam")
+		}
+	}
+
 	// All basic checks passed, verify cascading fields
 	return p.verifyCascadingFields(chain, header, parents)
 }
@@ -887,6 +908,13 @@ func (p *Stcons) verifySeal(chain consensus.ChainHeaderReader, header *types.Hea
 			"parent", header.ParentHash, "coinbase", header.Coinbase, "extra", common.Bytes2Hex(header.Extra))
 		verifyVoteAttestationErrorCounter.Inc(1)
 		return err
+	}
+
+	// Accept only the canonical (low-s) form of the signature. Anyone can compute the
+	// other form, which has the same signer but gives the block a different hash.
+	sig := header.Extra[len(header.Extra)-extraSeal:]
+	if !crypto.ValidateSignatureValues(sig[64], new(big.Int).SetBytes(sig[:32]), new(big.Int).SetBytes(sig[32:64]), true) {
+		return errNonCanonicalSignature
 	}
 
 	// Resolve the authorization key and check against validators
@@ -1178,41 +1206,115 @@ func (p *Stcons) verifyTurnLength(chain consensus.ChainHeaderReader, header *typ
 	return errMismatchingEpochTurnLength
 }
 
-func (p *Stcons) distributeFinalityReward(chain consensus.ChainHeaderReader, state vm.StateDB, header *types.Header,
-	cx core.ChainContext, txs *[]*types.Transaction, receipts *[]*types.Receipt, systemTxs *[]*types.Transaction,
-	usedGas *uint64, mode systemTxMode, tracer *tracing.Hooks) error {
+// rewardSnapshots provides snapshots for the finality reward walk. Only Validators
+// may be used from them: a snapshot of another block with the same set is returned
+// where possible, as building one for every block is far too slow.
+//
+// The set changes at most once per epoch, at the block that is minerHistoryCheckLen
+// of the previous set after the epoch start (see Snapshot.apply).
+type rewardSnapshots struct {
+	p           *Stcons
+	chain       consensus.ChainHeaderReader
+	epochLength uint64
+	epochs      map[uint64]*rewardEpoch // by number of the epoch start block
+}
+
+type rewardEpoch struct {
+	before   *Snapshot // last snapshot of the previous epoch, valid until switchAt
+	after    *Snapshot // any snapshot of this epoch from switchAt on
+	switchAt uint64    // block that activates this epoch's validator set
+}
+
+// addEpoch registers the epoch that begins at the given header.
+func (r *rewardSnapshots) addEpoch(start *types.Header) error {
+	number := start.Number.Uint64()
+	before, err := r.p.snapshot(r.chain, number-1, start.ParentHash, nil)
+	if err != nil {
+		return err
+	}
+	r.epochs[number] = &rewardEpoch{before: before, switchAt: number + before.minerHistoryCheckLen()}
+	return nil
+}
+
+func (r *rewardSnapshots) get(number uint64, hash common.Hash) (*Snapshot, error) {
+	epoch := r.epochs[number-number%r.epochLength]
+	if epoch == nil {
+		// The few blocks before the first epoch start of the walk.
+		return r.p.snapshot(r.chain, number, hash, nil)
+	}
+	if number < epoch.switchAt {
+		return epoch.before, nil
+	}
+	if epoch.after == nil {
+		snap, err := r.p.snapshot(r.chain, number, hash, nil)
+		if err != nil {
+			return nil, err
+		}
+		epoch.after = snap
+	}
+	return epoch.after, nil
+}
+
+// finalityRewardWeights sums up the voting weights of the interval blocks before header.
+func (p *Stcons) finalityRewardWeights(chain consensus.ChainHeaderReader, header *types.Header, interval uint64) (map[common.Address]uint64, error) {
 	currentHeight := header.Number.Uint64()
-	if currentHeight%finalityRewardInterval != 0 {
-		return nil
+	// The epoch length is the same for all blocks.
+	epochLength, err := p.epochLength(chain, header, nil)
+	if err != nil {
+		return nil, err
+	}
+	snaps := &rewardSnapshots{
+		p:           p,
+		chain:       chain,
+		epochLength: epochLength,
+		// The genesis epoch switches to the set it started with.
+		epochs: map[uint64]*rewardEpoch{0: {}},
 	}
 
-	head := header
-	accumulatedWeights := make(map[common.Address]uint64)
-	for height := currentHeight - 1; height+finalityRewardInterval >= currentHeight && height >= 1; height-- {
-		head = chain.GetHeaderByHash(head.ParentHash)
+	// Collect the headers first: the set of an epoch depends on its start block,
+	// which the backward walk reaches last. They do not fit in the header cache of
+	// the chain, so keep them by hash to not read the voted blocks from disk again.
+	var (
+		head   = header
+		heads  = make([]*types.Header, 0, interval)
+		byHash = make(map[common.Hash]*types.Header, interval)
+	)
+	for height := currentHeight - 1; height+interval >= currentHeight && height >= 1; height-- {
+		hash := head.ParentHash
+		head = chain.GetHeader(hash, height)
 		if head == nil {
-			return fmt.Errorf("header is nil at height %d", height)
+			return nil, fmt.Errorf("header is nil at height %d", height)
 		}
-		epochLength, err := p.epochLength(chain, head, nil)
-		if err != nil {
-			return err
+		heads = append(heads, head)
+		byHash[hash] = head
+		if height%epochLength == 0 {
+			if err := snaps.addEpoch(head); err != nil {
+				return nil, err
+			}
 		}
+	}
+
+	accumulatedWeights := make(map[common.Address]uint64)
+	for _, head := range heads {
 		voteAttestation, err := getVoteAttestationFromHeader(head, chain.Config(), epochLength)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		if voteAttestation == nil {
 			continue
 		}
-		justifiedBlock := chain.GetHeaderByHash(voteAttestation.Data.TargetHash)
+		justifiedBlock := byHash[voteAttestation.Data.TargetHash]
+		if justifiedBlock == nil {
+			justifiedBlock = chain.GetHeaderByHash(voteAttestation.Data.TargetHash)
+		}
 		if justifiedBlock == nil {
 			log.Warn("justifiedBlock is nil at height %d", voteAttestation.Data.TargetNumber)
 			continue
 		}
 
-		snap, err := p.snapshot(chain, justifiedBlock.Number.Uint64()-1, justifiedBlock.ParentHash, nil)
+		snap, err := snaps.get(justifiedBlock.Number.Uint64()-1, justifiedBlock.ParentHash)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		validators := snap.validators()
 		validatorsBitSet := bitset.From([]uint64{uint64(voteAttestation.VoteAddressSet)})
@@ -1231,6 +1333,21 @@ func (p *Stcons) distributeFinalityReward(chain consensus.ChainHeaderReader, sta
 		if validVoteCount > quorum {
 			accumulatedWeights[head.Coinbase] += uint64((validVoteCount - quorum) * collectAdditionalVotesRewardRatio / 100)
 		}
+	}
+	return accumulatedWeights, nil
+}
+
+func (p *Stcons) distributeFinalityReward(chain consensus.ChainHeaderReader, state vm.StateDB, header *types.Header,
+	cx core.ChainContext, txs *[]*types.Transaction, receipts *[]*types.Receipt, systemTxs *[]*types.Transaction,
+	usedGas *uint64, mode systemTxMode, tracer *tracing.Hooks) error {
+	currentHeight := header.Number.Uint64()
+	if currentHeight%finalityRewardInterval != 0 {
+		return nil
+	}
+
+	accumulatedWeights, err := p.finalityRewardWeights(chain, header, finalityRewardInterval)
+	if err != nil {
+		return err
 	}
 
 	validators := make([]common.Address, 0, len(accumulatedWeights))
@@ -1306,7 +1423,7 @@ func (p *Stcons) Finalize(chain consensus.ChainHeaderReader, header *types.Heade
 		spoiledVal := snap.inturnValidator()
 		signedRecently := snap.SignRecently(spoiledVal)
 
-		if !signedRecently && snap.shouldEmitDowntimeSlash(header.Number.Uint64()) {
+		if !signedRecently {
 			log.Trace("slash validator", "block hash", header.Hash(), "address", spoiledVal)
 			err = p.slash(spoiledVal, state, header, cx, txs, receipts, systemTxs, usedGas, systemTxImporting, tracer)
 			if err != nil {
@@ -1324,6 +1441,7 @@ func (p *Stcons) Finalize(chain consensus.ChainHeaderReader, header *types.Heade
 		intentionalDelayMiningCounter.Inc(1)
 		log.Warn("intentional delay mining detected", "validator", val, "number", header.Number, "hash", header.Hash())
 	}
+	p.recentIncomes.Add(header.Hash(), state.GetBalance(consensus.SystemAddress).Clone())
 	err = p.distributeIncoming(val, state, header, cx, txs, receipts, systemTxs, usedGas, systemTxImporting, tracer)
 	if err != nil {
 		return err
@@ -1395,7 +1513,7 @@ func (p *Stcons) finalizeAndAssemble(chain consensus.ChainHeaderReader, header *
 		}
 		spoiledVal := snap.inturnValidator()
 		signedRecently := snap.SignRecently(spoiledVal)
-		if !signedRecently && snap.shouldEmitDowntimeSlash(number) {
+		if !signedRecently {
 			err = p.slash(spoiledVal, state, header, cx, &body.Transactions, &receipts, nil, &header.GasUsed, mode, tracer)
 			if err != nil {
 				log.Error("slash validator failed", "block hash", header.Hash(), "address", spoiledVal)
@@ -1787,8 +1905,7 @@ func (p *Stcons) getCurrentValidators(blockHash common.Hash, blockNum *big.Int) 
 		voteAddrMap[valSet[i]] = &(voteAddrSet)[i]
 	}
 
-	// Always keep genesis validators in the active set, even if the system contract
-	// was rewritten by updateValidatorSet without them.
+	// Fall back to the genesis validators if the contract has no validators.
 	valSet, voteAddrMap = p.unionGenesisValidators(valSet, voteAddrMap)
 	return valSet, voteAddrMap, nil
 }
@@ -1806,6 +1923,17 @@ func (p *Stcons) isIntentionalDelayMining(chain consensus.ChainHeaderReader, hea
 		header.Difficulty.Cmp(diffInTurn) == 0 && parent.Difficulty.Cmp(diffInTurn) == 0 &&
 		parent.MilliTimestamp()+blockInterval < header.MilliTimestamp()
 	return isIntentional, nil
+}
+
+// BlockIncome returns the amount a recently finalized block distributed to its
+// validator: tx fees, blob fees and any direct transfers to SystemAddress.
+// It reports false if the block was not finalized recently.
+func (p *Stcons) BlockIncome(hash common.Hash) (*big.Int, bool) {
+	income, ok := p.recentIncomes.Get(hash)
+	if !ok {
+		return nil, false
+	}
+	return income.ToBig(), true
 }
 
 // distributeIncoming distributes system incoming of the block

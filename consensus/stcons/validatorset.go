@@ -91,36 +91,43 @@ func (p *Stcons) loadGenesisValidators() {
 	})
 }
 
-// unionGenesisValidators returns contract validators union genesis validators.
-// Genesis addresses missing from the contract set are appended with their genesis BLS keys.
+// unionGenesisValidators returns the validators of the contract, or the genesis
+// validators if the contract has none. A genesis validator missing from a
+// non-empty contract set was removed by the contract and must stay out.
 func (p *Stcons) unionGenesisValidators(valSet []common.Address, voteAddrMap map[common.Address]*types.BLSPublicKey) ([]common.Address, map[common.Address]*types.BLSPublicKey) {
-	p.loadGenesisValidators()
-	if len(p.genesisVals) == 0 {
+	if len(valSet) > 0 {
 		return valSet, voteAddrMap
 	}
-	if voteAddrMap == nil {
-		voteAddrMap = make(map[common.Address]*types.BLSPublicKey)
-	}
-	seen := make(map[common.Address]struct{}, len(valSet)+len(p.genesisVals))
-	for _, v := range valSet {
-		seen[v] = struct{}{}
-	}
-	for _, g := range p.genesisVals {
-		if _, ok := seen[g]; ok {
-			continue
-		}
-		valSet = append(valSet, g)
-		seen[g] = struct{}{}
-		if _, ok := voteAddrMap[g]; !ok {
-			k := new(types.BLSPublicKey)
-			*k = p.genesisVoteKeys[g]
-			voteAddrMap[g] = k
-		}
+	p.loadGenesisValidators()
+	valSet = append([]common.Address(nil), p.genesisVals...) // callers sort the result
+	voteAddrMap = make(map[common.Address]*types.BLSPublicKey, len(valSet))
+	for _, g := range valSet {
+		k := p.genesisVoteKeys[g]
+		voteAddrMap[g] = &k
 	}
 	return valSet, voteAddrMap
 }
 
-// mergeElectedWithGenesis ensures genesis validators are always present in the
+// unregisteredGenesisValidators returns the genesis validators that never
+// registered in StakeHub. Election results say nothing about them, so they keep
+// their place in the set. A registered one is up to StakeHub, which reports
+// jailed validators with zero voting power.
+func (p *Stcons) unregisteredGenesisValidators(registered []ValidatorItem) []common.Address {
+	p.loadGenesisValidators()
+	known := make(map[common.Address]struct{}, len(registered))
+	for _, item := range registered {
+		known[item.address] = struct{}{}
+	}
+	var vals []common.Address
+	for _, g := range p.genesisVals {
+		if _, ok := known[g]; !ok {
+			vals = append(vals, g)
+		}
+	}
+	return vals
+}
+
+// mergeElectedWithGenesis ensures the given genesis validators are present in the
 // set written by updateValidatorSet. Genesis validators come first; elected
 // validators from StakeHub that are not already genesis entries follow.
 func mergeElectedWithGenesis(
@@ -195,9 +202,9 @@ func (p *Stcons) updateValidatorSet(state vm.StateDB, header *types.Header, chai
 
 	eValidators, eVotingPowers, eVoteAddrs := getTopValidatorsByVotingPower(validatorItems, maxElectedValidators)
 
-	p.loadGenesisValidators()
+	genesis := p.unregisteredGenesisValidators(validatorItems)
 	eValidators, eVotingPowers, eVoteAddrs = mergeElectedWithGenesis(
-		eValidators, eVotingPowers, eVoteAddrs, p.genesisVals, p.genesisVoteKeys,
+		eValidators, eVotingPowers, eVoteAddrs, genesis, p.genesisVoteKeys,
 	)
 
 	if len(eValidators) == 0 {
