@@ -1787,8 +1787,7 @@ func (p *Stcons) getCurrentValidators(blockHash common.Hash, blockNum *big.Int) 
 		voteAddrMap[valSet[i]] = &(voteAddrSet)[i]
 	}
 
-	// Always keep genesis validators in the active set, even if the system contract
-	// was rewritten by updateValidatorSet without them.
+	// Fall back to the genesis validators if the contract has no validators.
 	valSet, voteAddrMap = p.unionGenesisValidators(valSet, voteAddrMap)
 	return valSet, voteAddrMap, nil
 }
