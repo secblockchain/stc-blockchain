@@ -156,6 +156,15 @@ func TestConfigRules(t *testing.T) {
 	}
 }
 
+func TestBlockCompatError(t *testing.T) {
+	errWhat := "London fork block"
+	require.Equal(t, "mismatching London fork block in database (have block <nil>, want block 110, rewindto block 109)",
+		newBlockCompatError(errWhat, nil, big.NewInt(110)).Error())
+
+	require.Equal(t, "mismatching London fork block in database (have block 110, want block <nil>, rewindto block 109)",
+		newBlockCompatError(errWhat, big.NewInt(110), nil).Error())
+}
+
 func TestTimestampCompatError(t *testing.T) {
 	require.Equal(t, new(ConfigCompatError).Error(), "")
 

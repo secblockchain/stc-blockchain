@@ -35,6 +35,8 @@ const (
 	HoldTransfer
 	// NeedApproval fails the call with ErrComplianceApprovalRequired.
 	NeedApproval
+	// LimitReached fails the call with ErrComplianceLimitReached.
+	LimitReached
 )
 
 // Transfer describes one native value transfer seen by the EVM.
@@ -111,6 +113,9 @@ func evaluateAuditFix(db StateDB, t Transfer, usd, price, threshold *uint256.Int
 
 	if t.ToIsEOA {
 		if !usd.Lt(threshold) || overLimit {
+			if usd.Lt(threshold) && usd.Lt(MinHoldUsd) {
+				return LimitReached
+			}
 			setReceived(db, t.From, new(uint256.Int).Sub(received, passedOn))
 			addWindow(db, t.Origin, freshUsd, time)
 			return HoldTransfer

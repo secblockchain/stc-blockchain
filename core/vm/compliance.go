@@ -91,6 +91,8 @@ func (evm *EVM) selfdestructHeld(this, beneficiary common.Address, balance *uint
 		return true, nil
 	case compliance.NeedApproval:
 		return false, compliance.ErrComplianceApprovalRequired
+	case compliance.LimitReached:
+		return false, compliance.ErrComplianceLimitReached
 	}
 	return false, nil
 }

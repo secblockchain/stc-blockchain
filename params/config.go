@@ -699,7 +699,8 @@ type ChainConfig struct {
 	// AuditFixBlock activates the consensus fixes of the 2026 audit (nil = no fork):
 	// one valid header per seal, removed genesis validators stay out of the
 	// validator set, every missed turn is reported to the slash contract, and
-	// the compliance hold covers transfers into contracts.
+	// the compliance hold covers transfers into contracts and rejects dust instead
+	// of holding it.
 	AuditFixBlock *big.Int `json:"auditFixBlock,omitempty"`
 
 	// Various consensus engines
@@ -2039,7 +2040,7 @@ func newTimestampCompatError(what string, storedtime, newtime *uint64) *ConfigCo
 }
 
 func (err *ConfigCompatError) Error() string {
-	if err.StoredBlock != nil {
+	if err.StoredBlock != nil || err.NewBlock != nil {
 		return fmt.Sprintf("mismatching %s in database (have block %d, want block %d, rewindto block %d)", err.What, err.StoredBlock, err.NewBlock, err.RewindToBlock)
 	}
 

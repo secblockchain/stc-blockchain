@@ -306,7 +306,7 @@ func (evm *EVM) Call(caller common.Address, addr common.Address, input []byte, g
 	}
 	// Compliance hold: a held transfer debits the sender into a pending hold and
 	// does not credit the receiver; a large top-level payment into a contract
-	// without pre-approval fails.
+	// without pre-approval fails, and so does one too small to be held.
 	held := false
 	if !syscall && !value.IsZero() && evm.complianceOn() {
 		switch evm.complianceCheck(caller, addr, common.Address{}, value, evm.canHoldFor(addr, input)) {
@@ -315,6 +315,9 @@ func (evm *EVM) Call(caller common.Address, addr common.Address, input []byte, g
 		case compliance.NeedApproval:
 			evm.StateDB.RevertToSnapshot(snapshot)
 			return nil, gas, compliance.ErrComplianceApprovalRequired
+		case compliance.LimitReached:
+			evm.StateDB.RevertToSnapshot(snapshot)
+			return nil, gas, compliance.ErrComplianceLimitReached
 		}
 	}
 	// Perform the value transfer only in non-syscall mode.

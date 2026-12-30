@@ -45,6 +45,10 @@ var (
 	// the audit fix fork it covers every transfer into a contract that is over the
 	// threshold or takes the originator over the rolling limit.
 	ErrComplianceApprovalRequired = errors.New("compliance: large transfer into a contract needs pre-approval")
+
+	// ErrComplianceLimitReached is returned when the originator is over the rolling
+	// limit and the transfer is below MinHoldUsd, too small to be held for review.
+	ErrComplianceLimitReached = errors.New("compliance: 24h transfer limit reached and transfer is too small to be held")
 )
 
 // Storage slots of the ComplianceHold contract. They are frozen: the contract
@@ -109,6 +113,11 @@ const maxExpiryScan = 1000
 
 // HeldEventTopic is keccak256("Held(bytes32,bytes32,address,address,uint256,uint256)").
 var HeldEventTopic = crypto.Keccak256Hash([]byte("Held(bytes32,bytes32,address,address,uint256,uint256)"))
+
+// MinHoldUsd is the smallest transfer, in USD x 1e18, that is held for being over
+// the rolling limit since the audit fix fork. All holds share the per-block refund
+// cap and the officers' review list, so filling them must tie up real money.
+var MinHoldUsd = uint256.NewInt(10_000_000_000_000_000_000)
 
 var e18 = new(big.Int).Exp(big.NewInt(10), big.NewInt(18), nil)
 
