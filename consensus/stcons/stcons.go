@@ -183,6 +183,10 @@ var (
 	// errRecentlySigned is returned if a header is signed by an authorized entity
 	// that already signed a header recently, thus is temporarily not allowed to.
 	errRecentlySigned = errors.New("recently signed")
+
+	// errSystemTxReverted is returned if the contract called by a system transaction
+	// rejects it. The transaction is then left out of the block.
+	errSystemTxReverted = errors.New("system transaction reverted")
 )
 
 // SignerFn is a signer callback function to request a header to be signed by a
@@ -1437,6 +1441,10 @@ func (p *Stcons) Finalize(chain consensus.ChainHeaderReader, header *types.Heade
 			err = p.slash(spoiledVal, state, header, cx, txs, receipts, systemTxs, usedGas, systemTxImporting, tracer)
 			if err != nil {
 				log.Error("slash validator failed", "block hash", header.Hash(), "address", spoiledVal, "err", err)
+				// The sealer may leave the transaction out only if the slash contract rejects it.
+				if p.chainConfig.IsAuditFix(header.Number) && !errors.Is(err, errSystemTxReverted) && p.canSlash(spoiledVal, state, header, cx) {
+					return fmt.Errorf("missing slash of validator %s: %w", spoiledVal, err)
+				}
 			}
 		}
 	}
@@ -1526,6 +1534,10 @@ func (p *Stcons) finalizeAndAssemble(chain consensus.ChainHeaderReader, header *
 			err = p.slash(spoiledVal, state, header, cx, &body.Transactions, &receipts, nil, &header.GasUsed, mode, tracer)
 			if err != nil {
 				log.Error("slash validator failed", "block hash", header.Hash(), "address", spoiledVal)
+				// Without the transaction the block is valid only if the slash contract rejects it.
+				if p.chainConfig.IsAuditFix(header.Number) && !errors.Is(err, errSystemTxReverted) {
+					return nil, nil, err
+				}
 			}
 		}
 	}
@@ -1981,6 +1993,24 @@ func (p *Stcons) slash(spoiledVal common.Address, state vm.StateDB, header *type
 	return p.applyTransaction(msg, state, header, chain, txs, receipts, receivedTxs, usedGas, mode, tracer)
 }
 
+// canSlash reports whether the slash contract accepts a slash of spoiledVal in the
+// given state. It leaves the state as it was.
+func (p *Stcons) canSlash(spoiledVal common.Address, state vm.StateDB, header *types.Header, chain core.ChainContext) bool {
+	data, err := p.slashABI.Pack("slash", spoiledVal)
+	if err != nil {
+		log.Error("Unable to pack tx for slash", "error", err)
+		return false
+	}
+	msg := p.getSystemMessage(header.Coinbase, common.HexToAddress(systemcontracts.SlashContract), data, common.Big0)
+	evm := vm.NewEVM(core.NewEVMBlockContext(header, chain, nil), state, p.chainConfig, vm.Config{NoCompliance: true})
+	evm.SetTxContext(core.NewEVMTxContext(msg))
+
+	snapshot := state.Snapshot()
+	defer state.RevertToSnapshot(snapshot)
+	_, err = applyMessage(msg, evm, state, header, p.chainConfig, chain)
+	return err == nil
+}
+
 // initContract initializes built-in system contracts at block 1.
 //
 //	init()         → ValidatorSet, SlashIndicator
@@ -2180,7 +2210,7 @@ func (p *Stcons) applyTransaction(
 
 	gasUsed, err := applyMessage(msg, evm, state, header, p.chainConfig, chainContext)
 	if err != nil {
-		return err
+		return fmt.Errorf("%w: %w", errSystemTxReverted, err)
 	}
 	*txs = append(*txs, expectedTx)
 	// increment nonce only when tx is included
