@@ -135,6 +135,9 @@ func (p *Stcons) unionGenesisValidators(number *big.Int, valSet []common.Address
 // its genesis vote key is looked up too. StakeHub accepts a vote key only from its
 // owner, but any unused consensus address from anyone. A lookup by consensus address
 // would let a stranger register a genesis validator's address and push it out.
+//
+// The mainnet and testnet genesis blocks have no vote keys. There a validator that
+// changed its consensus address still counts as unregistered and stays in.
 func (p *Stcons) genesisValidatorsToKeep(number *big.Int, listed []ValidatorItem, voteKeyRegistered func(types.BLSPublicKey) (bool, error)) ([]common.Address, error) {
 	p.loadGenesisValidators()
 	if !p.chainConfig.IsAuditFix(number) {
