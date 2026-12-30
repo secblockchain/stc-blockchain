@@ -131,19 +131,29 @@ func (p *Stcons) unionGenesisValidators(number *big.Int, valSet []common.Address
 // results say nothing about them, so they keep their place in the set. A
 // registered one is up to StakeHub, which reports jailed validators with zero
 // voting power. Absence from the election results does not mean unregistered: a
-// validator that changed its consensus address is listed under the new one only.
-func (p *Stcons) genesisValidatorsToKeep(number *big.Int, registered func(common.Address) (bool, error)) ([]common.Address, error) {
+// validator that changed its consensus address is listed under the new one only, so
+// its genesis vote key is looked up too. StakeHub accepts a vote key only from its
+// owner, but any unused consensus address from anyone. A lookup by consensus address
+// would let a stranger register a genesis validator's address and push it out.
+func (p *Stcons) genesisValidatorsToKeep(number *big.Int, listed []ValidatorItem, voteKeyRegistered func(types.BLSPublicKey) (bool, error)) ([]common.Address, error) {
 	p.loadGenesisValidators()
 	if !p.chainConfig.IsAuditFix(number) {
 		return p.genesisVals, nil
 	}
+	known := make(map[common.Address]struct{}, len(listed))
+	for _, item := range listed {
+		known[item.address] = struct{}{}
+	}
 	var vals []common.Address
 	for _, g := range p.genesisVals {
-		ok, err := registered(g)
+		if _, ok := known[g]; ok {
+			continue
+		}
+		registered, err := voteKeyRegistered(p.genesisVoteKeys[g])
 		if err != nil {
 			return nil, err
 		}
-		if !ok {
+		if !registered {
 			vals = append(vals, g)
 		}
 	}
@@ -225,8 +235,8 @@ func (p *Stcons) updateValidatorSet(state vm.StateDB, header *types.Header, chai
 
 	eValidators, eVotingPowers, eVoteAddrs := getTopValidatorsByVotingPower(validatorItems, maxElectedValidators)
 
-	genesis, err := p.genesisValidatorsToKeep(header.Number, func(addr common.Address) (bool, error) {
-		return p.isRegisteredValidator(blockNr, addr)
+	genesis, err := p.genesisValidatorsToKeep(header.Number, validatorItems, func(key types.BLSPublicKey) (bool, error) {
+		return p.isVoteKeyRegistered(blockNr, key)
 	})
 	if err != nil {
 		return err
@@ -329,19 +339,19 @@ func (p *Stcons) getMaxElectedValidators(blockNr rpc.BlockNumberOrHash) (maxElec
 	return maxElectedValidators, nil
 }
 
-// isRegisteredValidator reports whether consensusAddress is or ever was the
-// consensus address of a validator in StakeHub, which never forgets one.
-func (p *Stcons) isRegisteredValidator(blockNr rpc.BlockNumberOrHash, consensusAddress common.Address) (bool, error) {
+// isVoteKeyRegistered reports whether key is or ever was the vote key of a
+// validator in StakeHub, which never forgets one.
+func (p *Stcons) isVoteKeyRegistered(blockNr rpc.BlockNumberOrHash, key types.BLSPublicKey) (bool, error) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
-	method := "consensusToOperator"
+	method := "voteToOperator"
 	toAddress := common.HexToAddress(systemcontracts.StakeHubContract)
 	gas := (hexutil.Uint64)(uint64(math.MaxUint64 / 2))
 
-	data, err := p.stakeHubABI.Pack(method, consensusAddress)
+	data, err := p.stakeHubABI.Pack(method, key[:])
 	if err != nil {
-		log.Error("Unable to pack tx for consensusToOperator", "error", err)
+		log.Error("Unable to pack tx for voteToOperator", "error", err)
 		return false, err
 	}
 	msgData := (hexutil.Bytes)(data)
