@@ -11,7 +11,7 @@ release.
 | 6 | The compliance limits cover every transfer, whatever kind of account receives it, including transfers made inside contract calls. A transfer into a contract that is $10,000 or more, or takes the sender over the 24-hour limit, fails without an officer pre-approval. A payment to an EIP-7702 delegated account is held like one to a plain account. |
 | 7 | A genesis validator that the contracts jail or remove leaves the validator set. One that never registered in StakeHub stays in. |
 | 8 | Every turn a validator misses is reported to the slash contract, which applies its own thresholds. |
-| 9 | An account over its 24-hour compliance limit can no longer create holds under $10: such a transfer fails instead. Holds from $10 up work as before. |
+| 9 | An account over its 24-hour compliance limit can no longer create holds under $10: such a transfer fails instead. Holds from $10 up work as before. A contract can still return less than $10 out of a payment it receives in the same transaction. |
 
 The other audit fixes need no fork and work as soon as a node runs the new
 release.
