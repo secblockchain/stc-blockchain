@@ -27,10 +27,16 @@ release.
   set at the first daily validator update after the fork.
 - **Register every genesis validator in StakeHub before the fork block**, with its
   own consensus address, and check that `consensusToOperator` returns the right
-  operator for each. The fork block records which ones are registered. One that
-  registers later could, when jailed, return to the set with the lowest voting
-  power by changing its consensus address. StakeHub does not check who owns a
-  consensus address, so until then another validator can also take it.
+  operator for each. The state before the fork block decides which ones count as
+  registered.
+  - **Wrong operator: do not let the fork start.** StakeHub does not check who
+    owns a consensus address, so another validator can take the address of an
+    unregistered one. After the fork that genesis validator would leave the set
+    for good once the other validator moves on. Move the fork block until this is
+    solved.
+  - **No operator:** the validator stays in the set, but if it registers later and
+    is jailed, it can return with the lowest voting power by changing its
+    consensus address.
 
 ## Schedule it
 
