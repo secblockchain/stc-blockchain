@@ -364,6 +364,94 @@ func TestRollingWindow(t *testing.T) {
 	}
 }
 
+// Since the audit fix fork, an originator over the rolling limit cannot fill the
+// shared refund queue with holds that cost nothing.
+func TestDustIsNotHeld(t *testing.T) {
+	e := newEnv(t)
+	e.config.AuditFixBlock = new(big.Int).SetUint64(e.number + 1)
+	mallory, bob, victim := addr(1), addr(2), addr(3)
+	e.fund(mallory, sepAmount(20_000))
+	e.fund(victim, sepAmount(20_000))
+	for i := 0; i < 2; i++ { // fill the window by paying herself
+		if _, err := e.send(mallory, mallory, sepAmount(5_000)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Before the fork a dust transfer is held.
+	if _, err := e.send(mallory, bob, uint256.NewInt(1)); err != nil || e.params().HoldCount != 1 {
+		t.Fatalf("before the fork: %d holds, err %v", e.params().HoldCount, err)
+	}
+	e.nextBlock()
+
+	window := compliance.WindowUsd(e.db, mallory, e.time)
+	below := new(uint256.Int).Sub(sepAmount(10), uint256.NewInt(1))
+	for _, amount := range []*uint256.Int{uint256.NewInt(1), below} {
+		txHash, err := e.send(mallory, bob, amount)
+		if !errors.Is(err, compliance.ErrComplianceLimitReached) {
+			t.Fatalf("%v wei: got %v, want ErrComplianceLimitReached", amount, err)
+		}
+		if len(e.db.GetLogs(txHash, e.number, common.Hash{}, e.time)) != 0 {
+			t.Fatal("rejected transfer left a log")
+		}
+	}
+	// Payouts of contracts called by her, and SELFDESTRUCT, are no way around it.
+	payer, sd := addr(4), addr(5)
+	e.db.SetCode(payer, forwardCode(bob, uint256.NewInt(1), false), tracing.CodeChangeUnspecified)
+	e.db.SetCode(sd, append(append([]byte{0x73}, bob.Bytes()...), 0xff), tracing.CodeChangeUnspecified)
+	e.fund(payer, uint256.NewInt(1))
+	e.fund(sd, uint256.NewInt(1))
+	if _, err := e.call(mallory, payer, new(uint256.Int), nil, common.Hash{1}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.call(mallory, sd, new(uint256.Int), nil, common.Hash{2}); !errors.Is(err, compliance.ErrComplianceLimitReached) {
+		t.Fatalf("selfdestruct: got %v, want ErrComplianceLimitReached", err)
+	}
+	if e.params().HoldCount != 1 || !e.balance(bob).IsZero() || e.balance(payer).CmpUint64(1) != 0 || e.balance(sd).CmpUint64(1) != 0 {
+		t.Fatalf("dust moved or was held: %d holds, bob %v, contracts %v %v", e.params().HoldCount, e.balance(bob), e.balance(payer), e.balance(sd))
+	}
+	if got := compliance.WindowUsd(e.db, mallory, e.time); !got.Eq(window) {
+		t.Fatalf("rejected transfers changed the window from %v to %v", window, got)
+	}
+
+	// From $10 on the transfer is held, and dust is fine for anyone below the limit.
+	if _, err := e.send(mallory, bob, sepAmount(10)); err != nil || e.params().HoldCount != 2 {
+		t.Fatalf("$10: %d holds, err %v", e.params().HoldCount, err)
+	}
+	if _, err := e.send(victim, bob, uint256.NewInt(1)); err != nil || e.balance(bob).CmpUint64(1) != 0 {
+		t.Fatalf("dust below the limit: bob %v, err %v", e.balance(bob), err)
+	}
+}
+
+// One block full of dust transfers must not delay the refund of a later hold.
+func TestDustDoesNotDelayRefunds(t *testing.T) {
+	e := newEnv(t)
+	e.config.AuditFixBlock = new(big.Int)
+	mallory, victim := addr(1), addr(2)
+	e.fund(mallory, sepAmount(9_000))
+	e.fund(victim, sepAmount(20_000))
+	for i := 0; i < 2; i++ {
+		if _, err := e.send(mallory, mallory, sepAmount(5_000)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i := 0; i < 1900; i++ { // 40M block gas limit / 21000
+		if _, err := e.send(mallory, addr(9), uint256.NewInt(1)); !errors.Is(err, compliance.ErrComplianceLimitReached) {
+			t.Fatalf("got %v, want ErrComplianceLimitReached", err)
+		}
+	}
+	if _, err := e.send(victim, addr(8), sepAmount(20_000)); err != nil {
+		t.Fatal(err)
+	}
+	id := e.lastHoldID()
+	expiry := compliance.ReadHold(e.db, id).ExpiryBlock
+	for e.number <= expiry {
+		e.nextBlock()
+	}
+	if h := compliance.ReadHold(e.db, id); h.Status != compliance.StatusExpired || h.SettledBlock != expiry {
+		t.Fatalf("refund due at block %d: %+v", expiry, h)
+	}
+}
+
 func TestWindowKeyedOnOrigin(t *testing.T) {
 	e := newEnv(t)
 	alice, bob := addr(1), addr(2)

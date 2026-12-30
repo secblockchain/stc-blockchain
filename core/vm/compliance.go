@@ -47,6 +47,7 @@ func (evm *EVM) complianceCheck(from, to common.Address, value *uint256.Int, toI
 		Value:    value,
 		ToIsEOA:  toIsEOA,
 		TopLevel: evm.depth == 0,
+		MinHold:  evm.chainConfig.IsAuditFix(evm.Context.BlockNumber),
 	}, evm.Context.BlockNumber.Uint64(), evm.Context.Time)
 }
 
@@ -58,14 +59,17 @@ func (evm *EVM) complianceHold(from, to common.Address, value *uint256.Int) {
 // selfdestructHeld applies the hold rules to a SELFDESTRUCT that pays a
 // contract's balance to beneficiary. When it returns true the balance has been
 // moved into a hold and the caller must neither credit the beneficiary nor
-// debit the contract again.
-func (evm *EVM) selfdestructHeld(this, beneficiary common.Address, balance *uint256.Int) bool {
+// debit the contract again. On an error the payout is not allowed.
+func (evm *EVM) selfdestructHeld(this, beneficiary common.Address, balance *uint256.Int) (bool, error) {
 	if this == beneficiary || balance.IsZero() || !evm.complianceOn() || !evm.isPlainAccount(beneficiary) {
-		return false
+		return false, nil
 	}
-	if evm.complianceCheck(this, beneficiary, balance, true) != compliance.HoldTransfer {
-		return false
+	switch evm.complianceCheck(this, beneficiary, balance, true) {
+	case compliance.HoldTransfer:
+		evm.complianceHold(this, beneficiary, balance)
+		return true, nil
+	case compliance.LimitReached:
+		return false, compliance.ErrComplianceLimitReached
 	}
-	evm.complianceHold(this, beneficiary, balance)
-	return true
+	return false, nil
 }
