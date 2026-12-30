@@ -1420,6 +1420,9 @@ func (p *Stcons) Finalize(chain consensus.ChainHeaderReader, header *types.Heade
 	// Compliance hold: install the contract at the fork, then settle decided
 	// and expired holds. Same position on the mining and import paths.
 	compliance.Finalize(p.chainConfig, state, header.Number, header.Time)
+	if err := p.recordRegisteredGenesis(state, header); err != nil {
+		return err
+	}
 
 	// No block rewards in PoA, so the state remains as is and uncles are dropped
 	if header.Number.Cmp(common.Big1) == 0 {
@@ -1515,6 +1518,9 @@ func (p *Stcons) finalizeAndAssemble(chain consensus.ChainHeaderReader, header *
 	// Compliance hold: install the contract at the fork, then settle decided
 	// and expired holds. Same position on the mining and import paths.
 	compliance.Finalize(p.chainConfig, state, header.Number, header.Time)
+	if err := p.recordRegisteredGenesis(state, header); err != nil {
+		return nil, nil, err
+	}
 
 	if header.Number.Cmp(common.Big1) == 0 {
 		err := p.initContract(state, header, cx, &body.Transactions, &receipts, nil, &header.GasUsed, mode, tracer)

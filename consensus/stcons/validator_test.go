@@ -297,9 +297,7 @@ func TestRemovedGenesisValidatorStaysOut(t *testing.T) {
 		return ValidatorItem{address: addr, votingPower: new(big.Int).Mul(big.NewInt(power), big.NewInt(1e10)), voteAddress: []byte{0xff}}
 	}
 	elect := func(p *Stcons, number *big.Int, limit int64, items ...ValidatorItem) []common.Address {
-		genesis, err := p.genesisValidatorsToKeep(number, items, func(key types.BLSPublicKey) (bool, error) {
-			return key == p.genesisVoteKeys[moved] && key != (types.BLSPublicKey{}), nil
-		})
+		genesis, err := p.genesisValidatorsToKeep(number, items, func(addr common.Address) (bool, error) { return addr == moved, nil })
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -327,7 +325,7 @@ func TestRemovedGenesisValidatorStaysOut(t *testing.T) {
 	})
 	t.Run("election with a failed lookup", func(t *testing.T) {
 		wantErr := errors.New("lookup failed")
-		fail := func(types.BLSPublicKey) (bool, error) { return false, wantErr }
+		fail := func(common.Address) (bool, error) { return false, wantErr }
 		if _, err := newEngine(elected).genesisValidatorsToKeep(fork, nil, fail); !errors.Is(err, wantErr) {
 			t.Errorf("got error %v, want %v", err, wantErr)
 		}

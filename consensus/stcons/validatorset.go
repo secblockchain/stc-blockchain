@@ -15,6 +15,7 @@ import (
 	"github.com/ethereum/go-ethereum/core/tracing"
 	"github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/core/vm"
+	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/ethereum/go-ethereum/internal/ethapi"
 	"github.com/ethereum/go-ethereum/log"
 	"github.com/ethereum/go-ethereum/params"
@@ -132,13 +133,8 @@ func (p *Stcons) unionGenesisValidators(number *big.Int, valSet []common.Address
 // registered one is up to StakeHub, which reports jailed validators with zero
 // voting power. Absence from the election results does not mean unregistered: a
 // validator that changed its consensus address is listed under the new one only, so
-// its genesis vote key is looked up too. StakeHub accepts a vote key only from its
-// owner, but any unused consensus address from anyone. A lookup by consensus address
-// would let a stranger register a genesis validator's address and push it out.
-//
-// The mainnet and testnet genesis blocks have no vote keys. There a validator that
-// changed its consensus address still counts as unregistered and stays in.
-func (p *Stcons) genesisValidatorsToKeep(number *big.Int, listed []ValidatorItem, voteKeyRegistered func(types.BLSPublicKey) (bool, error)) ([]common.Address, error) {
+// registered is asked too.
+func (p *Stcons) genesisValidatorsToKeep(number *big.Int, listed []ValidatorItem, registered func(common.Address) (bool, error)) ([]common.Address, error) {
 	p.loadGenesisValidators()
 	if !p.chainConfig.IsAuditFix(number) {
 		return p.genesisVals, nil
@@ -152,15 +148,56 @@ func (p *Stcons) genesisValidatorsToKeep(number *big.Int, listed []ValidatorItem
 		if _, ok := known[g]; ok {
 			continue
 		}
-		registered, err := voteKeyRegistered(p.genesisVoteKeys[g])
+		ok, err := registered(g)
 		if err != nil {
 			return nil, err
 		}
-		if !registered {
+		if !ok {
 			vals = append(vals, g)
 		}
 	}
 	return vals, nil
+}
+
+// registeredGenesisSlot returns the StakeHub storage slot that marks the genesis
+// validator addr as registered when the audit fix fork started.
+func registeredGenesisSlot(addr common.Address) common.Hash {
+	return crypto.Keccak256Hash([]byte("stcons.auditFix.registeredGenesisValidator"), addr[:])
+}
+
+// recordRegisteredGenesis marks, in the audit fix fork block, the genesis validators
+// that are registered in StakeHub. StakeHub accepts any unused consensus address from
+// anyone, so later registrations prove nothing: a stranger could register the address
+// of a genesis validator, move on to another one and so push it out of the set.
+func (p *Stcons) recordRegisteredGenesis(state vm.StateDB, header *types.Header) error {
+	hub := common.HexToAddress(systemcontracts.StakeHubContract)
+	if fork := p.chainConfig.AuditFixBlock; fork == nil || fork.Cmp(header.Number) != 0 || state.GetCodeSize(hub) == 0 {
+		return nil
+	}
+	p.loadGenesisValidators()
+	blockNr := rpc.BlockNumberOrHashWithHash(header.ParentHash, false)
+	for _, g := range p.genesisVals {
+		ok, err := p.hasOperator(blockNr, "consensusToOperator", g)
+		if err != nil {
+			return err
+		}
+		if ok {
+			state.SetState(hub, registeredGenesisSlot(g), common.Hash{31: 1})
+		}
+	}
+	return nil
+}
+
+// isRegisteredGenesis reports whether the genesis validator addr is known to be
+// registered in StakeHub by its owner: it was when the fork started, or its genesis
+// vote key is, which StakeHub accepts only from the owner of the key.
+func (p *Stcons) isRegisteredGenesis(state vm.StateDB, blockNr rpc.BlockNumberOrHash, addr common.Address) (bool, error) {
+	hub := common.HexToAddress(systemcontracts.StakeHubContract)
+	if state.GetState(hub, registeredGenesisSlot(addr)) != (common.Hash{}) {
+		return true, nil
+	}
+	key := p.genesisVoteKeys[addr]
+	return p.hasOperator(blockNr, "voteToOperator", key[:])
 }
 
 // mergeElectedWithGenesis ensures the given genesis validators are present in the
@@ -238,8 +275,8 @@ func (p *Stcons) updateValidatorSet(state vm.StateDB, header *types.Header, chai
 
 	eValidators, eVotingPowers, eVoteAddrs := getTopValidatorsByVotingPower(validatorItems, maxElectedValidators)
 
-	genesis, err := p.genesisValidatorsToKeep(header.Number, validatorItems, func(key types.BLSPublicKey) (bool, error) {
-		return p.isVoteKeyRegistered(blockNr, key)
+	genesis, err := p.genesisValidatorsToKeep(header.Number, validatorItems, func(addr common.Address) (bool, error) {
+		return p.isRegisteredGenesis(state, blockNr, addr)
 	})
 	if err != nil {
 		return err
@@ -342,19 +379,18 @@ func (p *Stcons) getMaxElectedValidators(blockNr rpc.BlockNumberOrHash) (maxElec
 	return maxElectedValidators, nil
 }
 
-// isVoteKeyRegistered reports whether key is or ever was the vote key of a
-// validator in StakeHub, which never forgets one.
-func (p *Stcons) isVoteKeyRegistered(blockNr rpc.BlockNumberOrHash, key types.BLSPublicKey) (bool, error) {
+// hasOperator reports whether StakeHub maps key to an operator. The method is
+// consensusToOperator or voteToOperator. StakeHub never removes an entry.
+func (p *Stcons) hasOperator(blockNr rpc.BlockNumberOrHash, method string, key interface{}) (bool, error) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
-	method := "voteToOperator"
 	toAddress := common.HexToAddress(systemcontracts.StakeHubContract)
 	gas := (hexutil.Uint64)(uint64(math.MaxUint64 / 2))
 
-	data, err := p.stakeHubABI.Pack(method, key[:])
+	data, err := p.stakeHubABI.Pack(method, key)
 	if err != nil {
-		log.Error("Unable to pack tx for voteToOperator", "error", err)
+		log.Error("Unable to pack tx for operator lookup", "method", method, "error", err)
 		return false, err
 	}
 	msgData := (hexutil.Bytes)(data)

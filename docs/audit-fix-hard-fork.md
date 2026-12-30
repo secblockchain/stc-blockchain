@@ -9,7 +9,7 @@ release.
 |---|---|
 | 5 | A block is valid only with a canonical (low-s) seal signature, and without `BlockAccessListHash` and `SlotNumber` before Amsterdam. A peer can no longer turn a sealed block into a second valid one. |
 | 6 | The compliance limits cover every transfer, whatever kind of account receives it, including transfers made inside contract calls. A transfer into a contract that is $10,000 or more, or takes the sender over the 24-hour limit, fails without an officer pre-approval. A payment to an EIP-7702 delegated account is held like one to a plain account. |
-| 7 | A genesis validator that the contracts jail or remove leaves the validator set. One that never registered in StakeHub stays in. One registered with its genesis BLS vote key does not come back by changing its consensus address; see the known limit below. |
+| 7 | A genesis validator that the contracts jail or remove leaves the validator set. One that never registered in StakeHub stays in. One that was registered when the fork started does not come back by changing its consensus address. |
 | 8 | Every turn a validator misses is reported to the slash contract, which applies its own thresholds. A block that leaves the report out is invalid. |
 | 9 | An account over its 24-hour compliance limit can no longer create holds under $10: such a transfer fails instead. Holds from $10 up work as before. A contract can still return change of less than $10 in all out of a payment it receives in the same transaction. |
 
@@ -25,13 +25,12 @@ release.
   becomes effective, so a validator that stays offline is penalized and jailed.
 - **Check the genesis validators.** One that StakeHub holds as jailed leaves the
   set at the first daily validator update after the fork.
-- **Register every genesis validator in StakeHub** with its own consensus address.
-  StakeHub does not check who owns a consensus address, so another validator can
-  take the address of an unregistered one.
-
-**Known limit:** the mainnet and testnet genesis blocks have no BLS vote keys. A
-jailed genesis validator of these networks can still return to the set, with the
-lowest voting power, by changing its consensus address in StakeHub.
+- **Register every genesis validator in StakeHub before the fork block**, with its
+  own consensus address, and check that `consensusToOperator` returns the right
+  operator for each. The fork block records which ones are registered. One that
+  registers later could, when jailed, return to the set with the lowest voting
+  power by changing its consensus address. StakeHub does not check who owns a
+  consensus address, so until then another validator can also take it.
 
 ## Schedule it
 
