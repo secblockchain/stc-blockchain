@@ -1,6 +1,6 @@
 # Audit fix hard fork
 
-Three fixes from the 2026 audit change consensus rules. They start together at
+Four fixes from the 2026 audit change consensus rules. They start together at
 block `auditFixBlock`. Before that block, and as long as the field is not set,
 the new release follows the old rules and can run next to nodes on the old
 release.
@@ -8,6 +8,7 @@ release.
 | Audit finding | From `auditFixBlock` on |
 |---|---|
 | 5 | A block is valid only with a canonical (low-s) seal signature, and without `BlockAccessListHash` and `SlotNumber` before Amsterdam. A peer can no longer turn a sealed block into a second valid one. |
+| 6 | The compliance limits cover every transfer, whatever kind of account receives it, including transfers made inside contract calls. A transfer into a contract that is $10,000 or more, or takes the sender over the 24-hour limit, fails without an officer pre-approval. A payment to an EIP-7702 delegated account is held like one to a plain account. |
 | 7 | A genesis validator that the contracts jail or remove leaves the validator set. One that never registered in StakeHub stays in. |
 | 8 | Every turn a validator misses is reported to the slash contract, which applies its own thresholds. |
 
