@@ -41,7 +41,9 @@ var ContractAddress = common.HexToAddress("0x00000000000000000000000000000000000
 
 var (
 	// ErrComplianceApprovalRequired is returned when a top-level transfer of at
-	// least the hold threshold goes into a contract without a pre-approval.
+	// least the hold threshold goes into a contract without a pre-approval. Since
+	// the audit fix fork it covers every transfer into a contract that is over the
+	// threshold or takes the originator over the rolling limit.
 	ErrComplianceApprovalRequired = errors.New("compliance: large transfer into a contract needs pre-approval")
 
 	// ErrComplianceLimitReached is returned when the originator is over the rolling
@@ -129,6 +131,8 @@ type StateReader interface {
 type StateDB interface {
 	StateReader
 	SetState(common.Address, common.Hash, common.Hash) common.Hash
+	GetTransientState(common.Address, common.Hash) common.Hash
+	SetTransientState(common.Address, common.Hash, common.Hash)
 	GetBalance(common.Address) *uint256.Int
 	SubBalance(common.Address, *uint256.Int, tracing.BalanceChangeReason) uint256.Int
 	AddBalance(common.Address, *uint256.Int, tracing.BalanceChangeReason) uint256.Int

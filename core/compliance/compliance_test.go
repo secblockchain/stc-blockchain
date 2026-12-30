@@ -139,6 +139,7 @@ func (e *testEnv) evm(origin common.Address) *vm.EVM {
 // call runs a top-level call as if it were transaction txHash from origin.
 func (e *testEnv) call(from, to common.Address, value *uint256.Int, input []byte, txHash common.Hash) ([]byte, error) {
 	e.db.SetTxContext(txHash, 0)
+	e.db.Prepare(params.Rules{}, from, common.Address{}, &to, nil, nil)
 	ret, _, err := e.evm(from).Call(from, to, input, vm.NewGasBudget(5_000_000), value)
 	e.db.Finalise(true)
 	return ret, err
@@ -507,6 +508,159 @@ func TestContractNeedsPreApproval(t *testing.T) {
 	e.fund(carol, sepAmount(20_000))
 	if _, err := e.send(carol, delegated, sepAmount(10_000)); !errors.Is(err, compliance.ErrComplianceApprovalRequired) {
 		t.Fatalf("7702 receiver: got %v", err)
+	}
+}
+
+// newAuditFixEnv is newEnv with the audit fix fork active, a contract that accepts
+// value and a funded originator.
+func newAuditFixEnv(t *testing.T) (e *testEnv, alice, shop common.Address) {
+	e = newEnv(t)
+	e.config.AuditFixBlock = new(big.Int)
+	alice, shop = addr(1), addr(5)
+	e.db.SetCode(shop, []byte{0x00}, tracing.CodeChangeUnspecified) // STOP
+	e.fund(alice, sepAmount(1_000_000))
+	return e, alice, shop
+}
+
+func TestRollingLimitCoversContracts(t *testing.T) {
+	e, alice, shop := newAuditFixEnv(t)
+	for _, n := range []int64{6_000, 4_000} { // up to the limit
+		if _, err := e.send(alice, shop, sepAmount(n)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, amount := range []*uint256.Int{uint256.NewInt(1), sepAmount(9_000), sepAmount(10_000)} {
+		if _, err := e.send(alice, shop, amount); !errors.Is(err, compliance.ErrComplianceApprovalRequired) {
+			t.Fatalf("%v wei over the limit: got %v, want ErrComplianceApprovalRequired", amount, err)
+		}
+	}
+	// A contract creation is no way around it.
+	create := func() error {
+		_, _, _, err := e.evm(alice).Create(alice, []byte{0x00}, vm.NewGasBudget(5_000_000), sepAmount(5_000))
+		e.db.Finalise(true)
+		return err
+	}
+	if err := create(); !errors.Is(err, compliance.ErrComplianceApprovalRequired) {
+		t.Fatalf("creation: got %v, want ErrComplianceApprovalRequired", err)
+	}
+	if e.balance(shop).Cmp(sepAmount(10_000)) != 0 || e.params().HoldCount != 0 {
+		t.Fatalf("shop has %v, %d holds", e.balance(shop), e.params().HoldCount)
+	}
+	// A pre-approval lets exactly one such payment through.
+	if err := e.preApprove(alice, shop, sepAmount(9_000), e.number+5); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.send(alice, shop, sepAmount(9_000)); err != nil {
+		t.Fatalf("pre-approved payment failed: %v", err)
+	}
+	if _, err := e.send(alice, shop, sepAmount(9_000)); !errors.Is(err, compliance.ErrComplianceApprovalRequired) {
+		t.Fatalf("pre-approval reused: %v", err)
+	}
+	// Before the fork the limit does not bind contracts.
+	e.config.AuditFixBlock = nil
+	if _, err := e.send(alice, shop, sepAmount(9_999)); err != nil {
+		t.Fatalf("before the fork: %v", err)
+	}
+}
+
+// Transfers that contracts make are bound by the limits too, unless they only pass
+// on value that was counted when it came in.
+func TestLimitsCoverInternalTransfers(t *testing.T) {
+	const amount = 8_000
+	target := addr(6)
+	for _, tt := range []struct {
+		name      string
+		own, sent int64 // SEP the contract owns and is sent
+		pays      int64
+		moved     bool
+	}{
+		{"own funds over the threshold", 500_000, 0, 500_000, false},
+		{"own funds below the limit", 500_000, 0, 9_000, true},
+		{"passes on what it got", 0, amount, amount, true},
+		{"adds own funds within the limit", 2_000, amount, amount + 2_000, true},
+		{"adds own funds over the limit", 2_001, amount, amount + 2_001, false},
+	} {
+		for _, selfdestruct := range []bool{false, true} {
+			if selfdestruct && tt.own+tt.sent != tt.pays {
+				continue // SELFDESTRUCT pays everything
+			}
+			e, alice, _ := newAuditFixEnv(t)
+			e.db.SetCode(target, []byte{0x00}, tracing.CodeChangeUnspecified)
+			payer := addr(7)
+			code := forwardCode(target, sepAmount(tt.pays), false)
+			if selfdestruct {
+				code = append(append([]byte{0x73}, target.Bytes()...), 0xff)
+			}
+			e.db.SetCode(payer, code, tracing.CodeChangeUnspecified)
+			e.fund(payer, sepAmount(tt.own))
+			_, err := e.call(alice, payer, sepAmount(tt.sent), nil, common.Hash{1})
+			if selfdestruct && !tt.moved {
+				if !errors.Is(err, compliance.ErrComplianceApprovalRequired) {
+					t.Errorf("%s: selfdestruct: got %v", tt.name, err)
+				}
+			} else if err != nil {
+				t.Errorf("%s: %v", tt.name, err)
+			}
+			want := new(uint256.Int)
+			if tt.moved {
+				want = sepAmount(tt.pays)
+			}
+			if got := e.balance(target); !got.Eq(want) || e.params().HoldCount != 0 {
+				t.Errorf("%s (selfdestruct %v): target got %v, want %v, %d holds", tt.name, selfdestruct, got, want, e.params().HoldCount)
+			}
+			if tt.moved { // value counts once, however many hops it takes
+				if got, want := compliance.WindowUsd(e.db, alice, e.time), sepAmount(tt.pays); !got.Eq(want) {
+					t.Errorf("%s (selfdestruct %v): window %v, want %v", tt.name, selfdestruct, got, want)
+				}
+			}
+		}
+	}
+}
+
+// What a contract received may be passed on uncounted in the same transaction only.
+func TestPassedOnValueEndsWithTransaction(t *testing.T) {
+	e, alice, shop := newAuditFixEnv(t)
+	payer := addr(7)
+	e.db.SetCode(payer, []byte{0x00}, tracing.CodeChangeUnspecified)
+	if _, err := e.send(alice, payer, sepAmount(9_000)); err != nil {
+		t.Fatal(err)
+	}
+	e.db.SetCode(payer, forwardCode(shop, sepAmount(9_000), false), tracing.CodeChangeUnspecified)
+	if _, err := e.call(alice, payer, new(uint256.Int), nil, common.Hash{2}); err != nil {
+		t.Fatal(err)
+	}
+	if !e.balance(shop).IsZero() {
+		t.Fatal("value received in an earlier transaction was passed on uncounted")
+	}
+}
+
+// A payment to a delegated account is held like one to a plain account, and its
+// code does not run until it is really paid.
+func TestDelegatedReceiverIsHeld(t *testing.T) {
+	e, alice, _ := newAuditFixEnv(t)
+	wallet, impl, bob := addr(6), addr(7), addr(8)
+	e.db.SetCode(impl, forwardCode(bob, uint256.NewInt(1), false), tracing.CodeChangeUnspecified)
+	e.db.SetCode(wallet, types.AddressToDelegation(impl), tracing.CodeChangeUnspecified)
+	e.fund(wallet, uint256.NewInt(1))
+	if _, err := e.send(alice, wallet, sepAmount(20_000)); err != nil {
+		t.Fatal(err)
+	}
+	if h := compliance.ReadHold(e.db, e.lastHoldID()); e.params().HoldCount != 1 || h.From != alice || h.To != wallet || h.Amount.Cmp(sepAmount(20_000)) != 0 {
+		t.Fatalf("not held: %d holds, last %+v", e.params().HoldCount, h)
+	}
+	if e.balance(wallet).CmpUint64(1) != 0 || !e.balance(bob).IsZero() {
+		t.Fatal("delegated code ran without the payment")
+	}
+	// A call with data needs the value at once, so it is not held.
+	if _, err := e.call(alice, wallet, sepAmount(20_000), []byte{1}, common.Hash{3}); !errors.Is(err, compliance.ErrComplianceApprovalRequired) {
+		t.Fatalf("call with data: got %v, want ErrComplianceApprovalRequired", err)
+	}
+	if err := e.decide(e.lastHoldID(), 1); err != nil {
+		t.Fatal(err)
+	}
+	e.nextBlock()
+	if want := new(uint256.Int).AddUint64(sepAmount(20_000), 1); !e.balance(wallet).Eq(want) {
+		t.Fatalf("after release: wallet has %v, want %v", e.balance(wallet), want)
 	}
 }
 

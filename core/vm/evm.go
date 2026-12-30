@@ -309,7 +309,7 @@ func (evm *EVM) Call(caller common.Address, addr common.Address, input []byte, g
 	// without pre-approval fails, and so does one too small to be held.
 	held := false
 	if !syscall && !value.IsZero() && evm.complianceOn() {
-		switch evm.complianceCheck(caller, addr, value, !isPrecompile && evm.StateDB.GetCodeSize(addr) == 0) {
+		switch evm.complianceCheck(caller, addr, common.Address{}, value, evm.canHoldFor(addr, input)) {
 		case compliance.HoldTransfer:
 			held = true
 		case compliance.NeedApproval:
@@ -327,9 +327,9 @@ func (evm *EVM) Call(caller common.Address, addr common.Address, input []byte, g
 		if held {
 			evm.Context.Transfer(evm.StateDB, caller, addr, new(uint256.Int), &evm.chainRules)
 			evm.complianceHold(caller, addr, value)
-		} else {
-			evm.Context.Transfer(evm.StateDB, caller, addr, value, &evm.chainRules)
+			return nil, gas, nil // the receiver was not paid, so its code must not run
 		}
+		evm.Context.Transfer(evm.StateDB, caller, addr, value, &evm.chainRules)
 	}
 
 	if isPrecompile {
@@ -605,9 +605,9 @@ func (evm *EVM) create(caller common.Address, code []byte, gas GasBudget, value 
 			evm.Config.Tracer.OnGasChange(prior, gas.RegularGas, tracing.GasChangeWitnessContractInit)
 		}
 	}
-	// Compliance hold: a large top-level contract creation needs a pre-approval.
+	// Compliance hold: a large contract creation needs a pre-approval.
 	if !value.IsZero() && evm.complianceOn() {
-		if evm.complianceCheck(caller, common.Address{}, value, false) == compliance.NeedApproval {
+		if evm.complianceCheck(caller, common.Address{}, address, value, false) == compliance.NeedApproval {
 			evm.StateDB.RevertToSnapshot(snapshot)
 			return nil, common.Address{}, gas, compliance.ErrComplianceApprovalRequired
 		}

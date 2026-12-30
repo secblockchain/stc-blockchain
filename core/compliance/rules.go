@@ -47,7 +47,9 @@ type Transfer struct {
 	Value    *uint256.Int
 	ToIsEOA  bool // receiver has no code and is not a precompile
 	TopLevel bool // the transaction's own call or creation (depth 0)
-	MinHold  bool // transfers below MinHoldUsd are rejected instead of held (audit fix fork)
+	AuditFix bool // the audit fix fork is active
+
+	Created common.Address // the new contract, for a contract creation
 }
 
 // Active reports whether the hold rules apply in this state: the contract is
@@ -66,6 +68,9 @@ func Evaluate(db StateDB, t Transfer, number, time uint64) Action {
 	}
 	usd := ToUsd(t.Value, price)
 	threshold := getU(db, slot(slotHoldThresholdUsd))
+	if t.AuditFix {
+		return evaluateAuditFix(db, t, usd, price, threshold, number, time)
+	}
 
 	if t.ToIsEOA {
 		if usd.Cmp(threshold) >= 0 {
@@ -74,25 +79,82 @@ func Evaluate(db StateDB, t Transfer, number, time uint64) Action {
 		}
 		limit := getU(db, slot(slotRollingLimitUsd))
 		if satAdd(WindowUsd(db, t.Origin, time), usd).Cmp(limit) > 0 {
-			if t.MinHold && usd.Cmp(MinHoldUsd) < 0 {
-				return LimitReached
-			}
 			addWindow(db, t.Origin, usd, time)
 			return HoldTransfer
 		}
 		addWindow(db, t.Origin, usd, time)
 		return Allow
 	}
-	if t.TopLevel && usd.Cmp(threshold) >= 0 {
-		s := mapSlot(PreApprovalKey(t.From, t.To, t.Value), slotPreApproved)
-		validUntil := getU(db, s)
-		if validUntil.IsZero() || validUntil.CmpUint64(number) < 0 {
-			return NeedApproval
-		}
-		setU(db, s, new(uint256.Int)) // a pre-approval is used once
+	if t.TopLevel && usd.Cmp(threshold) >= 0 && !usePreApproval(db, t, number) {
+		return NeedApproval
 	}
 	addWindow(db, t.Origin, usd, time)
 	return Allow
+}
+
+// evaluateAuditFix is Evaluate since the audit fix fork: the rolling limit binds
+// whatever kind of account receives the value, at every call depth. A plain
+// account's transfer is held; a contract would run without the value, so its
+// transfer needs a pre-approval instead.
+//
+// Value that a contract received in the same transaction is in the window already
+// and is not counted again when the contract passes it on. Otherwise a payment that
+// goes through a router would use up the limit once per hop.
+func evaluateAuditFix(db StateDB, t Transfer, usd, price, threshold *uint256.Int, number, time uint64) Action {
+	received := getReceived(db, t.From)
+	passedOn := received
+	if t.Value.Lt(received) {
+		passedOn = t.Value
+	}
+	fresh := new(uint256.Int).Sub(t.Value, passedOn)
+	freshUsd := ToUsd(fresh, price)
+	limit := getU(db, slot(slotRollingLimitUsd))
+	overLimit := satAdd(WindowUsd(db, t.Origin, time), freshUsd).Gt(limit)
+
+	if t.ToIsEOA {
+		if !usd.Lt(threshold) || overLimit {
+			if usd.Lt(threshold) && usd.Lt(MinHoldUsd) {
+				return LimitReached
+			}
+			setReceived(db, t.From, new(uint256.Int).Sub(received, passedOn))
+			addWindow(db, t.Origin, freshUsd, time)
+			return HoldTransfer
+		}
+	} else if !fresh.IsZero() && (!freshUsd.Lt(threshold) || overLimit) && !usePreApproval(db, t, number) {
+		return NeedApproval
+	}
+	setReceived(db, t.From, new(uint256.Int).Sub(received, passedOn))
+	receiver := t.To
+	if t.Created != (common.Address{}) {
+		receiver = t.Created
+	}
+	setReceived(db, receiver, satAdd(getReceived(db, receiver), t.Value))
+	addWindow(db, t.Origin, freshUsd, time)
+	return Allow
+}
+
+// getReceived returns the value addr received in this transaction and has not
+// passed on. It is transient storage: a revert undoes it and it ends with the
+// transaction.
+func getReceived(db StateDB, addr common.Address) *uint256.Int {
+	v := db.GetTransientState(ContractAddress, addrKey(addr))
+	return new(uint256.Int).SetBytes32(v[:])
+}
+
+func setReceived(db StateDB, addr common.Address, v *uint256.Int) {
+	db.SetTransientState(ContractAddress, addrKey(addr), common.Hash(v.Bytes32()))
+}
+
+// usePreApproval consumes the officers' pre-approval of exactly this transfer and
+// reports whether there was a valid one.
+func usePreApproval(db StateDB, t Transfer, number uint64) bool {
+	s := mapSlot(PreApprovalKey(t.From, t.To, t.Value), slotPreApproved)
+	validUntil := getU(db, s)
+	if validUntil.IsZero() || validUntil.CmpUint64(number) < 0 {
+		return false
+	}
+	setU(db, s, new(uint256.Int)) // a pre-approval is used once
+	return true
 }
 
 // WindowUsd returns the originator's USD outflow over the last 24 hours, as

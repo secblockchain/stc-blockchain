@@ -699,7 +699,8 @@ type ChainConfig struct {
 	// AuditFixBlock activates the consensus fixes of the 2026 audit (nil = no fork):
 	// one valid header per seal, removed genesis validators stay out of the
 	// validator set, every missed turn is reported to the slash contract, and
-	// the compliance hold rejects dust instead of holding it.
+	// the compliance hold covers transfers into contracts and rejects dust instead
+	// of holding it.
 	AuditFixBlock *big.Int `json:"auditFixBlock,omitempty"`
 
 	// Various consensus engines
