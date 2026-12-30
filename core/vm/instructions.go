@@ -895,7 +895,11 @@ func opSelfdestruct(pc *uint64, evm *EVM, scope *ScopeContext) ([]byte, error) {
 	)
 	// A payout to a plain account may be held by the compliance hold, which
 	// moves the balance into a pending hold instead.
-	if !evm.selfdestructHeld(this, beneficiary, balance) {
+	held, err := evm.selfdestructHeld(this, beneficiary, balance)
+	if err != nil {
+		return nil, err
+	}
+	if !held {
 		// The funds are burned immediately if the beneficiary is the caller itself,
 		// in this case, the beneficiary's balance is not increased.
 		if this != beneficiary {
@@ -927,10 +931,13 @@ func opSelfdestruct6780(pc *uint64, evm *EVM, scope *ScopeContext) ([]byte, erro
 		top         = scope.Stack.pop()
 		beneficiary = common.Address(top.Bytes20())
 		newContract = evm.StateDB.IsNewContract(this)
-		// A payout to a plain account may be held by the compliance hold, which
-		// moves the balance into a pending hold instead.
-		held = evm.selfdestructHeld(this, beneficiary, balance)
 	)
+	// A payout to a plain account may be held by the compliance hold, which
+	// moves the balance into a pending hold instead.
+	held, err := evm.selfdestructHeld(this, beneficiary, balance)
+	if err != nil {
+		return nil, err
+	}
 	// Contract is new and will actually be deleted.
 	if newContract {
 		if !held {

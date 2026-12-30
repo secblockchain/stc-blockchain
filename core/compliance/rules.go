@@ -35,6 +35,8 @@ const (
 	HoldTransfer
 	// NeedApproval fails the call with ErrComplianceApprovalRequired.
 	NeedApproval
+	// LimitReached fails the call with ErrComplianceLimitReached.
+	LimitReached
 )
 
 // Transfer describes one native value transfer seen by the EVM.
@@ -45,6 +47,7 @@ type Transfer struct {
 	Value    *uint256.Int
 	ToIsEOA  bool // receiver has no code and is not a precompile
 	TopLevel bool // the transaction's own call or creation (depth 0)
+	MinHold  bool // transfers below MinHoldUsd are rejected instead of held (audit fix fork)
 }
 
 // Active reports whether the hold rules apply in this state: the contract is
@@ -71,6 +74,9 @@ func Evaluate(db StateDB, t Transfer, number, time uint64) Action {
 		}
 		limit := getU(db, slot(slotRollingLimitUsd))
 		if satAdd(WindowUsd(db, t.Origin, time), usd).Cmp(limit) > 0 {
+			if t.MinHold && usd.Cmp(MinHoldUsd) < 0 {
+				return LimitReached
+			}
 			addWindow(db, t.Origin, usd, time)
 			return HoldTransfer
 		}

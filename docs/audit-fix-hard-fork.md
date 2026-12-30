@@ -1,6 +1,6 @@
 # Audit fix hard fork
 
-Three fixes from the 2026 audit change consensus rules. They start together at
+Four fixes from the 2026 audit change consensus rules. They start together at
 block `auditFixBlock`. Before that block, and as long as the field is not set,
 the new release follows the old rules and can run next to nodes on the old
 release.
@@ -10,6 +10,7 @@ release.
 | 5 | A block is valid only with a canonical (low-s) seal signature, and without `BlockAccessListHash` and `SlotNumber` before Amsterdam. A peer can no longer turn a sealed block into a second valid one. |
 | 7 | A genesis validator that the contracts jail or remove leaves the validator set. One that never registered in StakeHub stays in. |
 | 8 | Every turn a validator misses is reported to the slash contract, which applies its own thresholds. |
+| 9 | An account over its 24-hour compliance limit can no longer create holds under $10: such a transfer fails instead. Holds from $10 up work as before. |
 
 The other audit fixes need no fork and work as soon as a node runs the new
 release.
