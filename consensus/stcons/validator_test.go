@@ -2,6 +2,7 @@ package stcons
 
 import (
 	"bytes"
+	"errors"
 	"math/big"
 	"slices"
 	"testing"
@@ -281,6 +282,7 @@ func TestRemovedGenesisValidatorStaysOut(t *testing.T) {
 		elected      = common.HexToAddress("0xaaa3")
 		outsider     = common.HexToAddress("0xbbb1")
 		unelected    = common.HexToAddress("0xaaa4")
+		moved        = common.HexToAddress("0xaaa5") // registered, now has another consensus address
 	)
 	before, fork := big.NewInt(99), big.NewInt(100)
 	newEngine := func(genesis ...common.Address) *Stcons {
@@ -295,8 +297,14 @@ func TestRemovedGenesisValidatorStaysOut(t *testing.T) {
 		return ValidatorItem{address: addr, votingPower: new(big.Int).Mul(big.NewInt(power), big.NewInt(1e10)), voteAddress: []byte{0xff}}
 	}
 	elect := func(p *Stcons, number *big.Int, limit int64, items ...ValidatorItem) []common.Address {
+		genesis, err := p.genesisValidatorsToKeep(number, func(addr common.Address) (bool, error) {
+			return addr == moved || slices.ContainsFunc(items, func(item ValidatorItem) bool { return item.address == addr }), nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
 		addrs, powers, votes := getTopValidatorsByVotingPower(items, big.NewInt(limit))
-		addrs, powers, votes = mergeElectedWithGenesis(addrs, powers, votes, p.genesisValidatorsToKeep(number, items), p.genesisVoteKeys)
+		addrs, powers, votes = mergeElectedWithGenesis(addrs, powers, votes, genesis, p.genesisVoteKeys)
 		if len(powers) != len(addrs) || len(votes) != len(addrs) {
 			t.Fatalf("lengths differ: %d validators, %d powers, %d votes", len(addrs), len(powers), len(votes))
 		}
@@ -308,6 +316,20 @@ func TestRemovedGenesisValidatorStaysOut(t *testing.T) {
 		got := elect(p, fork, 2, item(jailed, 0), item(elected, 90), item(outsider, 100), item(unelected, 10))
 		if want := []common.Address{unregistered, outsider, elected}; !slices.Equal(got, want) {
 			t.Errorf("got %v, want %v", got, want)
+		}
+	})
+	t.Run("election after a changed consensus address", func(t *testing.T) {
+		p := newEngine(moved, unregistered, elected)
+		got := elect(p, fork, 45, item(outsider, 0), item(elected, 90))
+		if want := []common.Address{unregistered, elected}; !slices.Equal(got, want) {
+			t.Errorf("got %v, want %v", got, want)
+		}
+	})
+	t.Run("election with a failed lookup", func(t *testing.T) {
+		wantErr := errors.New("lookup failed")
+		fail := func(common.Address) (bool, error) { return false, wantErr }
+		if _, err := newEngine(elected).genesisValidatorsToKeep(fork, fail); !errors.Is(err, wantErr) {
+			t.Errorf("got error %v, want %v", err, wantErr)
 		}
 	})
 	t.Run("election with nobody registered", func(t *testing.T) {
