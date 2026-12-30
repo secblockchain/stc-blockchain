@@ -101,7 +101,9 @@ func Evaluate(db StateDB, t Transfer, number, time uint64) Action {
 // and is not counted again when the contract passes it on. Otherwise a payment that
 // goes through a router would use up the limit once per hop. An amount too small to
 // be held may leave a contract over the limit only if all of it was counted that way,
-// so that an approved payment to a contract can return small change.
+// so that an approved payment to a contract can return small change. All such change
+// in a transaction together stays below MinHoldUsd, or a contract could pay out any
+// amount in small pieces and avoid the hold.
 func evaluateAuditFix(db StateDB, t Transfer, usd, price, threshold *uint256.Int, number, time uint64) Action {
 	received := getReceived(db, t.From)
 	passedOn := received
@@ -120,9 +122,11 @@ func evaluateAuditFix(db StateDB, t Transfer, usd, price, threshold *uint256.Int
 				addWindow(db, t.Origin, freshUsd, time)
 				return HoldTransfer
 			}
-			if !fresh.IsZero() {
+			change := satAdd(getTransient(db, changeKey), usd)
+			if !fresh.IsZero() || !change.Lt(MinHoldUsd) {
 				return LimitReached
 			}
+			setTransient(db, changeKey, change)
 		}
 	} else if !fresh.IsZero() && (!freshUsd.Lt(threshold) || overLimit) && !usePreApproval(db, t, number) {
 		return NeedApproval
@@ -141,12 +145,24 @@ func evaluateAuditFix(db StateDB, t Transfer, usd, price, threshold *uint256.Int
 // passed on. It is transient storage: a revert undoes it and it ends with the
 // transaction.
 func getReceived(db StateDB, addr common.Address) *uint256.Int {
-	v := db.GetTransientState(ContractAddress, addrKey(addr))
-	return new(uint256.Int).SetBytes32(v[:])
+	return getTransient(db, addrKey(addr))
 }
 
 func setReceived(db StateDB, addr common.Address, v *uint256.Int) {
-	db.SetTransientState(ContractAddress, addrKey(addr), common.Hash(v.Bytes32()))
+	setTransient(db, addrKey(addr), v)
+}
+
+// changeKey is the transient slot of the small change, in USD x 1e18, that this
+// transaction returned over the limit. It is no address key: those have zeros first.
+var changeKey = common.Hash{0x01}
+
+func getTransient(db StateDB, key common.Hash) *uint256.Int {
+	v := db.GetTransientState(ContractAddress, key)
+	return new(uint256.Int).SetBytes32(v[:])
+}
+
+func setTransient(db StateDB, key common.Hash, v *uint256.Int) {
+	db.SetTransientState(ContractAddress, key, common.Hash(v.Bytes32()))
 }
 
 // usePreApproval consumes the officers' pre-approval of exactly this transfer and

@@ -623,20 +623,26 @@ func TestLimitsCoverInternalTransfers(t *testing.T) {
 func TestApprovedPaymentReturnsChange(t *testing.T) {
 	for _, tt := range []struct {
 		change *uint256.Int // sent back to alice by the contract
+		times  int64
 		value  *uint256.Int // pre-approved payment
 		funds  *uint256.Int // what the contract had before
 		want   error
 		holds  uint64
 	}{
-		{change: sepAmount(3), value: sepAmount(20_000), funds: new(uint256.Int)},
-		{change: sepAmount(10), value: sepAmount(20_000), funds: new(uint256.Int), holds: 1},
-		{change: sepAmount(3), value: new(uint256.Int), funds: sepAmount(3), want: vm.ErrExecutionReverted},
+		{change: sepAmount(3), times: 1, value: sepAmount(20_000), funds: new(uint256.Int)},
+		{change: sepAmount(3), times: 3, value: sepAmount(20_000), funds: new(uint256.Int)},
+		{change: sepAmount(3), times: 4, value: sepAmount(20_000), funds: new(uint256.Int), want: vm.ErrExecutionReverted}, // $12 in all
+		{change: sepAmount(10), times: 1, value: sepAmount(20_000), funds: new(uint256.Int), holds: 1},
+		{change: sepAmount(3), times: 1, value: new(uint256.Int), funds: sepAmount(3), want: vm.ErrExecutionReverted},
 	} {
 		e, alice, shop := newAuditFixEnv(t)
 		router := addr(7)
-		code := forwardCode(alice, tt.change, false)
-		code = code[:len(code)-2]                                                                    // drop POP STOP
-		code = append(code, 0x60, byte(len(code)+8), 0x57, 0x60, 0x00, 0x60, 0x00, 0xfd, 0x5b, 0x00) // revert if the call failed
+		var code []byte
+		for range tt.times {
+			code = append(code, forwardCode(alice, tt.change, false)...)
+			code = code[:len(code)-2]                                                                    // drop POP STOP
+			code = append(code, 0x61, 0x00, byte(len(code)+9), 0x57, 0x60, 0x00, 0x60, 0x00, 0xfd, 0x5b) // revert if the call failed
+		}
 		e.db.SetCode(router, code, tracing.CodeChangeUnspecified)
 		e.fund(router, tt.funds)
 
@@ -655,9 +661,10 @@ func TestApprovedPaymentReturnsChange(t *testing.T) {
 		if _, err := e.call(alice, router, tt.value, nil, common.Hash{1}); !errors.Is(err, tt.want) {
 			t.Fatalf("change %v of %v: got %v, want %v", tt.change, tt.value, err, tt.want)
 		}
-		want := new(uint256.Int).Add(tt.funds, tt.value)
+		want := new(uint256.Int).Set(tt.funds)
 		if tt.want == nil {
-			want.Sub(want, tt.change)
+			want.Add(want, tt.value)
+			want.Sub(want, new(uint256.Int).Mul(tt.change, uint256.NewInt(uint64(tt.times))))
 		}
 		if got := e.balance(router); !got.Eq(want) || e.params().HoldCount != tt.holds {
 			t.Fatalf("change %v of %v: contract has %v, want %v, %d holds, want %d", tt.change, tt.value, got, want, e.params().HoldCount, tt.holds)
