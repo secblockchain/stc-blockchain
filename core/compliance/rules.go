@@ -99,7 +99,9 @@ func Evaluate(db StateDB, t Transfer, number, time uint64) Action {
 //
 // Value that a contract received in the same transaction is in the window already
 // and is not counted again when the contract passes it on. Otherwise a payment that
-// goes through a router would use up the limit once per hop.
+// goes through a router would use up the limit once per hop. An amount too small to
+// be held may leave a contract over the limit only if all of it was counted that way,
+// so that an approved payment to a contract can return small change.
 func evaluateAuditFix(db StateDB, t Transfer, usd, price, threshold *uint256.Int, number, time uint64) Action {
 	received := getReceived(db, t.From)
 	passedOn := received
@@ -113,12 +115,14 @@ func evaluateAuditFix(db StateDB, t Transfer, usd, price, threshold *uint256.Int
 
 	if t.ToIsEOA {
 		if !usd.Lt(threshold) || overLimit {
-			if usd.Lt(threshold) && usd.Lt(MinHoldUsd) {
+			if !usd.Lt(threshold) || !usd.Lt(MinHoldUsd) {
+				setReceived(db, t.From, new(uint256.Int).Sub(received, passedOn))
+				addWindow(db, t.Origin, freshUsd, time)
+				return HoldTransfer
+			}
+			if !fresh.IsZero() {
 				return LimitReached
 			}
-			setReceived(db, t.From, new(uint256.Int).Sub(received, passedOn))
-			addWindow(db, t.Origin, freshUsd, time)
-			return HoldTransfer
 		}
 	} else if !fresh.IsZero() && (!freshUsd.Lt(threshold) || overLimit) && !usePreApproval(db, t, number) {
 		return NeedApproval

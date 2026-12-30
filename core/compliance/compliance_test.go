@@ -618,6 +618,53 @@ func TestLimitsCoverInternalTransfers(t *testing.T) {
 }
 
 // What a contract received may be passed on uncounted in the same transaction only.
+// A pre-approved payment takes the sender over the limit. The contract must still
+// be able to return small change from it, but no value of its own.
+func TestApprovedPaymentReturnsChange(t *testing.T) {
+	for _, tt := range []struct {
+		change *uint256.Int // sent back to alice by the contract
+		value  *uint256.Int // pre-approved payment
+		funds  *uint256.Int // what the contract had before
+		want   error
+		holds  uint64
+	}{
+		{change: sepAmount(3), value: sepAmount(20_000), funds: new(uint256.Int)},
+		{change: sepAmount(10), value: sepAmount(20_000), funds: new(uint256.Int), holds: 1},
+		{change: sepAmount(3), value: new(uint256.Int), funds: sepAmount(3), want: vm.ErrExecutionReverted},
+	} {
+		e, alice, shop := newAuditFixEnv(t)
+		router := addr(7)
+		code := forwardCode(alice, tt.change, false)
+		code = code[:len(code)-2]                                                                    // drop POP STOP
+		code = append(code, 0x60, byte(len(code)+8), 0x57, 0x60, 0x00, 0x60, 0x00, 0xfd, 0x5b, 0x00) // revert if the call failed
+		e.db.SetCode(router, code, tracing.CodeChangeUnspecified)
+		e.fund(router, tt.funds)
+
+		payTo := router
+		if tt.value.IsZero() {
+			payTo = shop // goes over the limit without the router
+		}
+		if err := e.preApprove(alice, payTo, sepAmount(20_000), e.number+5); err != nil {
+			t.Fatal(err)
+		}
+		if tt.value.IsZero() {
+			if _, err := e.send(alice, shop, sepAmount(20_000)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if _, err := e.call(alice, router, tt.value, nil, common.Hash{1}); !errors.Is(err, tt.want) {
+			t.Fatalf("change %v of %v: got %v, want %v", tt.change, tt.value, err, tt.want)
+		}
+		want := new(uint256.Int).Add(tt.funds, tt.value)
+		if tt.want == nil {
+			want.Sub(want, tt.change)
+		}
+		if got := e.balance(router); !got.Eq(want) || e.params().HoldCount != tt.holds {
+			t.Fatalf("change %v of %v: contract has %v, want %v, %d holds, want %d", tt.change, tt.value, got, want, e.params().HoldCount, tt.holds)
+		}
+	}
+}
+
 func TestPassedOnValueEndsWithTransaction(t *testing.T) {
 	e, alice, shop := newAuditFixEnv(t)
 	payer := addr(7)
